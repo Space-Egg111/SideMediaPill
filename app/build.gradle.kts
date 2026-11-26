@@ -3,23 +3,42 @@ plugins {
 }
 
 android {
-    namespace = "io.github.libxposed.example"
+    namespace = "com.sidemediapill"
     compileSdk = 37
-    buildToolsVersion = "37.0.0"
 
     defaultConfig {
+        applicationId = "com.sidemediapill"
         minSdk = 26
         targetSdk = 37
         versionCode = 1
         versionName = "1.0"
     }
 
+    val keystorePath = System.getenv("KEYSTORE_PATH")?.trim().orEmpty()
+    val hasReleaseSigning = keystorePath.isNotEmpty()
+
+    signingConfigs {
+        create("release") {
+            if (hasReleaseSigning) {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("KEY_ALIAS") ?: ""
+                keyPassword = System.getenv("KEY_PASSWORD") ?: ""
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles("proguard-rules.pro")
-            signingConfig = signingConfigs["debug"]
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
@@ -48,4 +67,8 @@ android {
 dependencies {
     compileOnly(libs.libxposed.api)
     implementation(libs.libxposed.service)
+    implementation(libs.androidx.dynamicanimation)
+    implementation(libs.androidx.appcompat)
+    implementation(libs.google.material)
+    implementation(libs.androidx.palette.ktx)
 }

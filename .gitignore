@@ -1,7 +1,23 @@
+# Gradle & Build outputs
+/build
+app/build
+.gradle/
+
+# IDE & Local config
+.idea/
 *.iml
-.DS_Store
-.gradle
-/.idea
 /captures
-/local.properties
-build
+local.properties
+
+# Keystores & Signing secrets
+*.jks
+*.p12
+*.keystore
+keystore.properties
+
+# OS generated
+.DS_Store
+
+# Keep Gradle Wrapper tracked
+!gradle/wrapper/gradle-wrapper.jar
+!gradle/wrapper/gradle-wrapper.properties

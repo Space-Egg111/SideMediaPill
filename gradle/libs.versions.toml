@@ -2,6 +2,10 @@
 agp = "9.2.1"
 xposed-api = "102.0.0"
 xposed-service = "102.0.0"
+dynamicanimation = "1.0.0"
+appcompat = "1.7.0"
+material = "1.12.0"
+palette = "1.0.0"
 
 [plugins]
 agp-app = { id = "com.android.application", version.ref = "agp" }
@@ -9,3 +13,7 @@ agp-app = { id = "com.android.application", version.ref = "agp" }
 [libraries]
 libxposed-api = { group = "io.github.libxposed", name = "api", version.ref = "xposed-api" }
 libxposed-service = { group = "io.github.libxposed", name = "service", version.ref = "xposed-service" }
+androidx-dynamicanimation = { group = "androidx.dynamicanimation", name = "dynamicanimation", version.ref = "dynamicanimation" }
+androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }
+google-material = { group = "com.google.android.material", name = "material", version.ref = "material" }
+androidx-palette-ktx = { group = "androidx.palette", name = "palette-ktx", version.ref = "palette" }
