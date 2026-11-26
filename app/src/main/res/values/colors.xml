@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="smp_background">#0E1017</color>
+    <color name="smp_surface">#181B24</color>
+    <color name="smp_surface_variant">#222633</color>
+    <color name="smp_outline">#2E3345</color>
+    <color name="smp_primary">#9BB5FF</color>
+    <color name="smp_on_primary">#0B1B3D</color>
+    <color name="smp_active_green">#4ADE80</color>
+    <color name="smp_inactive_amber">#FBBF24</color>
+    <color name="smp_text_primary">#F3F4F8</color>
+    <color name="smp_text_secondary">#9CA3B8</color>
+</resources>
