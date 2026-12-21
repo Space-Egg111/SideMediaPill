@@ -60,9 +60,7 @@ import androidx.core.view.doOnAttach
 import androidx.dynamicanimation.animation.DynamicAnimation
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
-import java.lang.reflect.Method
 import java.util.Locale
-import java.util.function.Consumer
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.max
@@ -90,14 +88,9 @@ class ExpandedMediaCard(
 
     private var rootContainer: FrameLayout? = null
     private var cardContainer: FrameLayout? = null
-    private var backgroundBlurDrawable: Drawable? = null
-    private var fallbackGlassDrawable: GradientDrawable? = null
     private var glassOverlayView: View? = null
     private var frostedSheenDrawable: GradientDrawable? = null
-    private var blurSetRadiusMethod: Method? = null
-    private var blurSetColorMethod: Method? = null
-    private var viewSetBackgroundBlurRadiusMethod: Method? = null
-    private var usingPlatformBlurDrawable: Boolean = false
+    private val glassBlur = GlassBlurEngine(context, windowManager, "Expanded media card")
     private var specularBorderDrawable: Material3ThemeHelper.SpecularGlassBorderDrawable? = null
     private var windowLayoutParams: WindowManager.LayoutParams? = null
     private var backdropArtView: ImageView? = null
@@ -150,10 +143,6 @@ class ExpandedMediaCard(
     private var settings: PillPreferences.Snapshot = PillPreferences.current
     private var currentPalette: Material3ThemeHelper.Material3Palette =
         Material3ThemeHelper.getPalette(context)
-    private var crossWindowBlurEnabled: Boolean = false
-    private var blurEnabledListener: Any? = null
-    private var lastAppliedBlurRadius: Int = -1
-    private var lastAppliedFrostColor: Int = 0
     private var lastRawArt: Bitmap? = null
     private var lastMetadataTitle: String? = null
     private var lastDisplayedLyric: String? = null
@@ -208,7 +197,7 @@ class ExpandedMediaCard(
 
         settings = PillPreferences.current
         currentPalette = Material3ThemeHelper.getPalette(context)
-        crossWindowBlurEnabled = isSystemCrossWindowBlurEnabled()
+        glassBlur.refreshCrossWindowBlurEnabled()
         val cardHeightPx = dp(computeCardHeightDp(settings.expandedArtworkSizeDp))
         val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
         val dismissDragThreshold = dp(32).toFloat()
@@ -431,7 +420,7 @@ class ExpandedMediaCard(
             cornerRadius = cornerRadiusPx
             setColor(initialGlassBaseColor)
         }
-        fallbackGlassDrawable = preAttachBg
+        glassBlur.fallbackDrawable = preAttachBg
         card.background = preAttachBg
         card.doOnAttach { cardRoot ->
             setupViewScopedBlur(cardRoot)
@@ -2083,32 +2072,12 @@ class ExpandedMediaCard(
     }
 
     private fun clearBlurState() {
-        backgroundBlurDrawable = null
-        fallbackGlassDrawable = null
+        glassBlur.clear()
         glassOverlayView = null
         frostedSheenDrawable = null
-        blurSetRadiusMethod = null
-        blurSetColorMethod = null
-        viewSetBackgroundBlurRadiusMethod = null
-        usingPlatformBlurDrawable = false
-        lastAppliedBlurRadius = -1
-        lastAppliedFrostColor = 0
     }
 
-    private fun isSystemCrossWindowBlurEnabled(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
-        return try {
-            windowManager.isCrossWindowBlurEnabled
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
-    private fun isBlurActive(): Boolean {
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            crossWindowBlurEnabled &&
-            settings.glassBlurRadiusPx > 0
-    }
+    private fun isBlurActive(): Boolean = glassBlur.isBlurActive(settings.glassBlurRadiusPx)
 
     private fun computeTargetBlurRadiusPx(mediaVisibility: Float, hasMediaPage: Boolean): Int {
         if (!isBlurActive()) return 0
@@ -2176,141 +2145,12 @@ class ExpandedMediaCard(
         }
         val glassBaseColor = computeFrostOverlayColor(mediaVisibility, hasMediaPage, nonMediaTint)
 
-        cardRoot.clipToOutline = true
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            try {
-                val viewRootImpl = View::class.java.getMethod("getViewRootImpl").invoke(cardRoot)
-                if (viewRootImpl == null) {
-                    Log.e(ModuleMain.TAG, "cardRoot.viewRootImpl was null inside doOnAttach")
-                } else {
-                    val createMethod = viewRootImpl.javaClass.getMethod("createBackgroundBlurDrawable")
-                    val blurDrawable = createMethod.invoke(viewRootImpl) as? Drawable
-                    if (blurDrawable == null) {
-                        Log.e(ModuleMain.TAG, "createBackgroundBlurDrawable() returned null")
-                    } else {
-                        val setBlurRadius = blurDrawable.javaClass.getMethod(
-                            "setBlurRadius",
-                            Int::class.javaPrimitiveType
-                        )
-                        val setColor = blurDrawable.javaClass.getMethod(
-                            "setColor",
-                            Int::class.javaPrimitiveType
-                        )
-                        setBlurRadius.invoke(blurDrawable, initialBlurRadiusPx)
-                        invokeBlurCornerRadius(blurDrawable, cornerRadiusPx)
-                        setColor.invoke(blurDrawable, glassBaseColor)
-
-                        backgroundBlurDrawable = blurDrawable
-                        fallbackGlassDrawable = null
-                        blurSetRadiusMethod = setBlurRadius
-                        blurSetColorMethod = setColor
-                        usingPlatformBlurDrawable = true
-                        lastAppliedBlurRadius = initialBlurRadiusPx
-                        lastAppliedFrostColor = glassBaseColor
-
-                        cardRoot.background = blurDrawable
-                        cardRoot.invalidate()
-                        return
-                    }
-                }
-            } catch (t: Throwable) {
-                Log.e(ModuleMain.TAG, "Failed to initialize BackgroundBlurDrawable via reflection", t)
-            }
-        }
-
-        // Fallback when createBackgroundBlurDrawable() is unavailable
-        usingPlatformBlurDrawable = false
-        backgroundBlurDrawable = null
-        blurSetRadiusMethod = null
-        blurSetColorMethod = null
-
-        val fallbackBg = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = cornerRadiusPx
-            setColor(glassBaseColor)
-        }
-        fallbackGlassDrawable = fallbackBg
-        cardRoot.background = fallbackBg
-        cardRoot.clipToOutline = true
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            try {
-                val setBgBlurMethod = View::class.java.getMethod(
-                    "setBackgroundBlurRadius",
-                    Int::class.javaPrimitiveType
-                )
-                viewSetBackgroundBlurRadiusMethod = setBgBlurMethod
-                setBgBlurMethod.invoke(cardRoot, initialBlurRadiusPx)
-            } catch (t: Throwable) {
-                Log.e(ModuleMain.TAG, "Failed to invoke setBackgroundBlurRadius fallback", t)
-            }
-        }
-        lastAppliedBlurRadius = initialBlurRadiusPx
-        lastAppliedFrostColor = glassBaseColor
-    }
-
-    private fun invokeBlurCornerRadius(blurDrawable: Drawable, cornerRadiusPx: Float) {
-        try {
-            blurDrawable.javaClass
-                .getMethod("setCornerRadius", Float::class.javaPrimitiveType)
-                .invoke(blurDrawable, cornerRadiusPx)
-        } catch (t: Throwable) {
-            try {
-                blurDrawable.javaClass.getMethod(
-                    "setCornerRadius",
-                    Float::class.javaPrimitiveType,
-                    Float::class.javaPrimitiveType,
-                    Float::class.javaPrimitiveType,
-                    Float::class.javaPrimitiveType
-                ).invoke(blurDrawable, cornerRadiusPx, cornerRadiusPx, cornerRadiusPx, cornerRadiusPx)
-            } catch (t2: Throwable) {
-                Log.e(ModuleMain.TAG, "Failed to invoke setCornerRadius on BackgroundBlurDrawable", t2)
-            }
-        }
+        glassBlur.setup(cardRoot, initialBlurRadiusPx, glassBaseColor, cornerRadiusPx)
     }
 
     private fun updateViewBlur(blurRadiusPx: Int, frostOverlayColor: Int) {
         val cardRoot = cardContainer ?: return
-        val clamped = blurRadiusPx.coerceAtLeast(0)
-        val radiusChanged = clamped != lastAppliedBlurRadius
-        val frostChanged = frostOverlayColor != lastAppliedFrostColor
-        if (!radiusChanged && !frostChanged) return
-
-        if (usingPlatformBlurDrawable && backgroundBlurDrawable != null) {
-            val blurDrawable = backgroundBlurDrawable!!
-            try {
-                if (radiusChanged) {
-                    blurSetRadiusMethod?.invoke(blurDrawable, clamped)
-                }
-                if (frostChanged) {
-                    blurSetColorMethod?.invoke(blurDrawable, frostOverlayColor)
-                }
-                blurDrawable.invalidateSelf()
-                cardRoot.invalidate()
-            } catch (t: Throwable) {
-                Log.e(ModuleMain.TAG, "Failed to update BackgroundBlurDrawable", t)
-            }
-        } else {
-            if (frostChanged) {
-                fallbackGlassDrawable?.setColor(frostOverlayColor)
-            }
-            if (radiusChanged && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && cardRoot.isAttachedToWindow) {
-                try {
-                    val method = viewSetBackgroundBlurRadiusMethod ?: View::class.java.getMethod(
-                        "setBackgroundBlurRadius",
-                        Int::class.javaPrimitiveType
-                    ).also { viewSetBackgroundBlurRadiusMethod = it }
-                    method.invoke(cardRoot, clamped)
-                } catch (t: Throwable) {
-                    Log.e(ModuleMain.TAG, "Failed to update setBackgroundBlurRadius", t)
-                }
-            }
-            cardRoot.invalidate()
-        }
-
-        lastAppliedBlurRadius = clamped
-        lastAppliedFrostColor = frostOverlayColor
+        glassBlur.update(cardRoot, blurRadiusPx, frostOverlayColor)
     }
 
     private fun computeMediaScrimColor(): Int {
@@ -2322,30 +2162,15 @@ class ExpandedMediaCard(
     }
 
     private fun registerCrossWindowBlurListener() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || blurEnabledListener != null) return
-        try {
-            val listener = Consumer<Boolean> { enabled ->
-                crossWindowBlurEnabled = enabled
-                if (isShowing) {
-                    cardPager?.let { updateBackdropForPagerScroll(it.currentPage.toFloat()) }
-                }
+        glassBlur.registerBlurEnabledListener {
+            if (isShowing) {
+                cardPager?.let { updateBackdropForPagerScroll(it.currentPage.toFloat()) }
             }
-            blurEnabledListener = listener
-            windowManager.addCrossWindowBlurEnabledListener(context.mainExecutor, listener)
-        } catch (_: Throwable) {
-            blurEnabledListener = null
         }
     }
 
     private fun unregisterCrossWindowBlurListener() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-        val listener = blurEnabledListener as? Consumer<Boolean> ?: return
-        try {
-            windowManager.removeCrossWindowBlurEnabledListener(listener)
-        } catch (_: Throwable) {
-        } finally {
-            blurEnabledListener = null
-        }
+        glassBlur.unregisterBlurEnabledListener()
     }
 
     private fun stopBackdropAndColorAnimations() {

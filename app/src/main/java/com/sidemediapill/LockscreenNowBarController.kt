@@ -15,11 +15,9 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.Typeface
-import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.media.session.PlaybackState
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -45,8 +43,6 @@ import androidx.core.view.doOnAttach
 import androidx.dynamicanimation.animation.DynamicAnimation
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
-import java.lang.reflect.Method
-import java.util.function.Consumer
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -82,16 +78,7 @@ class LockscreenNowBarController private constructor(
     private var currentActivities: List<LiveActivityManager.LiveActivity> = emptyList()
     private var currentSelected: LiveActivityManager.LiveActivity? = null
 
-    private var backgroundBlurDrawable: Drawable? = null
-    private var fallbackGlassDrawable: GradientDrawable? = null
-    private var blurSetRadiusMethod: Method? = null
-    private var blurSetColorMethod: Method? = null
-    private var viewSetBackgroundBlurRadiusMethod: Method? = null
-    private var usingPlatformBlurDrawable = false
-    private var crossWindowBlurEnabled = false
-    private var blurEnabledListener: Any? = null
-    private var lastAppliedBlurRadius = -1
-    private var lastAppliedFrostColor = 0
+    private val glassBlur = GlassBlurEngine(context, windowManager, "Lockscreen pill")
 
     private var lastActivityId: String? = null
     private var lastTrackIdentity: String? = null
@@ -141,7 +128,7 @@ class LockscreenNowBarController private constructor(
     }
 
     init {
-        crossWindowBlurEnabled = isSystemCrossWindowBlurEnabled()
+        glassBlur.refreshCrossWindowBlurEnabled()
         setupTouchInteractions()
         applyLayoutPreferences(settings)
 
@@ -302,8 +289,7 @@ class LockscreenNowBarController private constructor(
         val cornerRadiusPx = dpF(snapshot.lockscreenPillHeightDp / 2f)
         frostedSheenDrawable.cornerRadius = cornerRadiusPx
         specularBorderDrawable.setCornerRadius(cornerRadiusPx)
-        fallbackGlassDrawable?.cornerRadius = cornerRadiusPx
-        backgroundBlurDrawable?.let { invokeBlurCornerRadius(it, cornerRadiusPx) }
+        glassBlur.updateCornerRadius(cornerRadiusPx)
         pillContainer.invalidateOutline()
         glassOverlay.invalidateOutline()
 
@@ -618,66 +604,7 @@ class LockscreenNowBarController private constructor(
             blurActive = blurActive
         )
 
-        root.clipToOutline = true
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            try {
-                val viewRootImpl = View::class.java.getMethod("getViewRootImpl").invoke(root)
-                if (viewRootImpl != null) {
-                    val createMethod = viewRootImpl.javaClass.getMethod("createBackgroundBlurDrawable")
-                    val blurDrawable = createMethod.invoke(viewRootImpl) as? Drawable
-                    if (blurDrawable != null) {
-                        val setBlurRadius = blurDrawable.javaClass.getMethod(
-                            "setBlurRadius",
-                            Int::class.javaPrimitiveType
-                        )
-                        val setColor = blurDrawable.javaClass.getMethod(
-                            "setColor",
-                            Int::class.javaPrimitiveType
-                        )
-                        setBlurRadius.invoke(blurDrawable, initialBlur)
-                        invokeBlurCornerRadius(blurDrawable, cornerRadiusPx)
-                        setColor.invoke(blurDrawable, initialColor)
-
-                        backgroundBlurDrawable = blurDrawable
-                        fallbackGlassDrawable = null
-                        blurSetRadiusMethod = setBlurRadius
-                        blurSetColorMethod = setColor
-                        usingPlatformBlurDrawable = true
-                        lastAppliedBlurRadius = initialBlur
-                        lastAppliedFrostColor = initialColor
-                        root.background = blurDrawable
-                        syncPillVisualBounds(root.width, root.height)
-                        root.invalidate()
-                        return
-                    }
-                }
-            } catch (t: Throwable) {
-                Log.w(ModuleMain.TAG, "Lockscreen pill BackgroundBlurDrawable unavailable: ${t.message}")
-            }
-        }
-
-        usingPlatformBlurDrawable = false
-        val fallback = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = cornerRadiusPx
-            setColor(initialColor)
-        }
-        fallbackGlassDrawable = fallback
-        root.background = fallback
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            try {
-                val method = View::class.java.getMethod(
-                    "setBackgroundBlurRadius",
-                    Int::class.javaPrimitiveType
-                )
-                viewSetBackgroundBlurRadiusMethod = method
-                method.invoke(root, initialBlur)
-            } catch (_: Throwable) {
-            }
-        }
-        lastAppliedBlurRadius = initialBlur
-        lastAppliedFrostColor = initialColor
+        glassBlur.setup(root, initialBlur, initialColor, cornerRadiusPx)
         syncPillVisualBounds(root.width, root.height)
     }
 
@@ -686,14 +613,7 @@ class LockscreenNowBarController private constructor(
         lastSyncedWidthPx = widthPx
         lastSyncedHeightPx = heightPx
 
-        backgroundBlurDrawable?.let { blur ->
-            blur.setBounds(0, 0, widthPx, heightPx)
-            blur.invalidateSelf()
-        }
-        fallbackGlassDrawable?.let { fallback ->
-            fallback.setBounds(0, 0, widthPx, heightPx)
-            fallback.invalidateSelf()
-        }
+        glassBlur.syncDrawableBounds(widthPx, heightPx)
 
         val overlayW = glassOverlay.width.takeIf { it > 0 } ?: widthPx
         val overlayH = glassOverlay.height.takeIf { it > 0 } ?: heightPx
@@ -760,74 +680,10 @@ class LockscreenNowBarController private constructor(
     }
 
     private fun updatePillBlur(blurRadiusPx: Int, frostColor: Int) {
-        val clamped = blurRadiusPx.coerceAtLeast(0)
-        val radiusChanged = clamped != lastAppliedBlurRadius
-        val colorChanged = frostColor != lastAppliedFrostColor
-        if (!radiusChanged && !colorChanged) return
-
-        if (usingPlatformBlurDrawable && backgroundBlurDrawable != null) {
-            val blurDrawable = backgroundBlurDrawable!!
-            try {
-                if (radiusChanged) blurSetRadiusMethod?.invoke(blurDrawable, clamped)
-                if (colorChanged) blurSetColorMethod?.invoke(blurDrawable, frostColor)
-                blurDrawable.invalidateSelf()
-                pillContainer.invalidate()
-            } catch (_: Throwable) {
-            }
-        } else {
-            if (colorChanged) {
-                fallbackGlassDrawable?.setColor(frostColor)
-            }
-            if (radiusChanged && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && pillContainer.isAttachedToWindow) {
-                try {
-                    val method = viewSetBackgroundBlurRadiusMethod ?: View::class.java.getMethod(
-                        "setBackgroundBlurRadius",
-                        Int::class.javaPrimitiveType
-                    ).also { viewSetBackgroundBlurRadiusMethod = it }
-                    method.invoke(pillContainer, clamped)
-                } catch (_: Throwable) {
-                }
-            }
-            pillContainer.invalidate()
-        }
-
-        lastAppliedBlurRadius = clamped
-        lastAppliedFrostColor = frostColor
+        glassBlur.update(pillContainer, blurRadiusPx, frostColor)
     }
 
-    private fun invokeBlurCornerRadius(blurDrawable: Drawable, radiusPx: Float) {
-        try {
-            blurDrawable.javaClass
-                .getMethod("setCornerRadius", Float::class.javaPrimitiveType)
-                .invoke(blurDrawable, radiusPx)
-        } catch (_: Throwable) {
-            try {
-                blurDrawable.javaClass.getMethod(
-                    "setCornerRadius",
-                    Float::class.javaPrimitiveType,
-                    Float::class.javaPrimitiveType,
-                    Float::class.javaPrimitiveType,
-                    Float::class.javaPrimitiveType
-                ).invoke(blurDrawable, radiusPx, radiusPx, radiusPx, radiusPx)
-            } catch (_: Throwable) {
-            }
-        }
-    }
-
-    private fun isSystemCrossWindowBlurEnabled(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
-        return try {
-            windowManager.isCrossWindowBlurEnabled
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
-    private fun isBlurActive(): Boolean {
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            crossWindowBlurEnabled &&
-            settings.glassBlurRadiusPx > 0
-    }
+    private fun isBlurActive(): Boolean = glassBlur.isBlurActive(settings.glassBlurRadiusPx)
 
     private fun crossfadeTitleOnly(newTitle: String) {
         val slideOffset = dp(4).toFloat()
@@ -1022,17 +878,8 @@ class LockscreenNowBarController private constructor(
             }
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurEnabledListener == null) {
-            try {
-                val listener = Consumer<Boolean> { enabled ->
-                    crossWindowBlurEnabled = enabled
-                    currentSelected?.let { updateGlassStyling(it) }
-                }
-                blurEnabledListener = listener
-                windowManager.addCrossWindowBlurEnabledListener(context.mainExecutor, listener)
-            } catch (_: Throwable) {
-                blurEnabledListener = null
-            }
+        glassBlur.registerBlurEnabledListener {
+            currentSelected?.let { updateGlassStyling(it) }
         }
     }
 
@@ -1044,15 +891,7 @@ class LockscreenNowBarController private constructor(
             } catch (_: Throwable) {
             }
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val listener = blurEnabledListener as? Consumer<Boolean> ?: return
-            try {
-                windowManager.removeCrossWindowBlurEnabledListener(listener)
-            } catch (_: Throwable) {
-            } finally {
-                blurEnabledListener = null
-            }
-        }
+        glassBlur.unregisterBlurEnabledListener()
     }
 
     private fun createFallbackIconBitmap(size: Int, activity: LiveActivityManager.LiveActivity): Bitmap {
