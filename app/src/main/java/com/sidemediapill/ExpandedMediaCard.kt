@@ -858,8 +858,14 @@ class ExpandedMediaCard(
                 }
             } else {
                 glow.alpha = if (settings.glassMediaCard) 0.65f else 1f
-                if (style == PillPreferences.BACKDROP_AMBIENT_PULSE) {
-                    glow.mode = AmbientGlowView.Mode.AMBIENT_PULSE
+                if (style == PillPreferences.BACKDROP_AMBIENT_PULSE ||
+                    style == PillPreferences.BACKDROP_AURORA_DRIFT
+                ) {
+                    glow.mode = if (style == PillPreferences.BACKDROP_AMBIENT_PULSE) {
+                        AmbientGlowView.Mode.AMBIENT_PULSE
+                    } else {
+                        AmbientGlowView.Mode.AURORA_DRIFT
+                    }
                     glow.dominantColor = currentDominantColor
                     glow.accentColor = currentVibrantAccent
                     glow.visibility = View.VISIBLE
@@ -1292,6 +1298,19 @@ class ExpandedMediaCard(
                 scrim?.visibility = View.VISIBLE
                 stopKenBurns()
                 glow?.mode = AmbientGlowView.Mode.AMBIENT_PULSE
+                glow?.visibility = View.VISIBLE
+                glow?.isPlaying = isMediaPlaying
+            }
+
+            PillPreferences.BACKDROP_AURORA_DRIFT -> {
+                bgArt?.visibility = View.VISIBLE
+                bgArt?.scaleX = 1.06f
+                bgArt?.scaleY = 1.06f
+                bgArt?.translationX = 0f
+                bgArt?.translationY = 0f
+                scrim?.visibility = View.VISIBLE
+                stopKenBurns()
+                glow?.mode = AmbientGlowView.Mode.AURORA_DRIFT
                 glow?.visibility = View.VISIBLE
                 glow?.isPlaying = isMediaPlaying
             }

@@ -80,6 +80,7 @@ object PillPreferences {
     const val BACKDROP_AMBIENT_PULSE = "ambient_pulse"
     const val BACKDROP_VINYL_ART = "vinyl_art"
     const val BACKDROP_SOLID_DARK = "solid_dark"
+    const val BACKDROP_AURORA_DRIFT = "aurora_drift"
 
     const val PROGRESS_SQUIGGLY_WAVE = "squiggly_wave"
     const val PROGRESS_DOUBLE_WAVE = "double_wave"
@@ -207,9 +208,10 @@ object PillPreferences {
         val backdrop = prefs.getString(KEY_CARD_BACKDROP_STYLE, BACKDROP_KEN_BURNS)
             ?.takeIf {
                 it == BACKDROP_KEN_BURNS ||
-                    it == BACKDROP_AMBIENT_PULSE ||
-                    it == BACKDROP_VINYL_ART ||
-                    it == BACKDROP_SOLID_DARK
+                it == BACKDROP_AMBIENT_PULSE ||
+                it == BACKDROP_VINYL_ART ||
+                it == BACKDROP_SOLID_DARK ||
+                it == BACKDROP_AURORA_DRIFT
             } ?: BACKDROP_KEN_BURNS
 
         val progressStyle = prefs.getString(KEY_PROGRESS_BAR_STYLE, PROGRESS_SQUIGGLY_WAVE)

@@ -243,6 +243,7 @@ class MainActivity : AppCompatActivity(), App.ServiceStateListener {
                 PillPreferences.BACKDROP_AMBIENT_PULSE -> R.id.chip_backdrop_ambient_pulse
                 PillPreferences.BACKDROP_VINYL_ART -> R.id.chip_backdrop_vinyl_art
                 PillPreferences.BACKDROP_SOLID_DARK -> R.id.chip_backdrop_solid_dark
+            PillPreferences.BACKDROP_AURORA_DRIFT -> R.id.chip_backdrop_aurora_drift
                 else -> R.id.chip_backdrop_ken_burns
             }
             binding.chipsBackdropStyle.check(backdropChipId)
@@ -432,6 +433,7 @@ class MainActivity : AppCompatActivity(), App.ServiceStateListener {
                 R.id.chip_backdrop_ambient_pulse -> PillPreferences.BACKDROP_AMBIENT_PULSE
                 R.id.chip_backdrop_vinyl_art -> PillPreferences.BACKDROP_VINYL_ART
                 R.id.chip_backdrop_solid_dark -> PillPreferences.BACKDROP_SOLID_DARK
+            R.id.chip_backdrop_aurora_drift -> PillPreferences.BACKDROP_AURORA_DRIFT
                 else -> PillPreferences.BACKDROP_KEN_BURNS
             }
             editPrefs { putString(PillPreferences.KEY_CARD_BACKDROP_STYLE, style) }
@@ -752,6 +754,7 @@ class MainActivity : AppCompatActivity(), App.ServiceStateListener {
         binding.chipBackdropAmbientPulse.isEnabled = enabled
         binding.chipBackdropVinylArt.isEnabled = enabled
         binding.chipBackdropSolidDark.isEnabled = enabled
+        binding.chipBackdropAuroraDrift.isEnabled = enabled
         binding.chipsProgressStyle.isEnabled = enabled
         binding.chipProgressSquiggly.isEnabled = enabled
         binding.chipProgressDouble.isEnabled = enabled

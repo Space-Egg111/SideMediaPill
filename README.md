@@ -28,8 +28,8 @@ A modern `libxposed` (API 101/102) SystemUI module for Android 15–17 (AOSP / L
 ### 3. Expanded Frosted Glass Card (`ExpandedMediaCard` & `WavySeekView`)
 - **176dp-Class Card Stack:** Non-blocking `WindowManager` overlay (`FLAG_NOT_TOUCH_MODAL`, `FLAG_WATCH_OUTSIDE_TOUCH`) with `SpringAnimation` entrance/dismissal, swipe-up (or swipe-down on lockscreen) dismissal, and horizontal `SnapCardPager` + `PageIndicatorView` paging between **Media** (Page 0) and active **Live Activities** (Page 1+).
 - **3-Layer Material 3 Glass:** Combines real-time `BackgroundBlurDrawable` cross-window blur, live `android.R.color.system_*` Material 3 dynamic palette tinting (`Material3ThemeHelper`), and a `1.2dp` beveled specular border.
-- **4 Backdrop & 5 Seekbar Styles:**
-  - Card Backdrops: `ken_burns`, `ambient_pulse`, `vinyl_art`, `solid_dark`.
+- **5 Backdrop & 5 Seekbar Styles:**
+  - Card Backdrops: `ken_burns`, `ambient_pulse`, `vinyl_art`, `solid_dark`, `aurora_drift`.
   - Interactive `WavySeekView` Styles: `squiggly_wave`, `double_wave`, `equalizer_bars`, `classic_pill`, `comet_trail` with configurable wave speed (`0.5x–2.0x`) and automatic amplitude flattening when paused.
 - **Volume Swipe & Audio Route Chip:** Right-half vertical drag adjusts `STREAM_MUSIC` volume with a floating `VolumeOverlayView`; tapping the audio output chip opens SystemUI's Media Output dialog.
 - **Synced Lyrics (`LyricsRepository`):** Fetches, parses, and caches time-synced LRC lyrics from [LRCLIB](https://lrclib.net/) for both the pill and the expanded card.
