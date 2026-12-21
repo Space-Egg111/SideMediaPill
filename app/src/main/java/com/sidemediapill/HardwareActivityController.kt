@@ -361,6 +361,57 @@ object HardwareActivityController : PillPreferences.Listener {
         }
     }
 
+    fun isTorchOn(): Boolean = activeTorchCameraId() != null
+
+    fun getTorchStrength(): Int {
+        val activeCam = activeTorchCameraId() ?: return 1
+        return (torchStrengthMap[activeCam] ?: 1).coerceAtLeast(1)
+    }
+
+    fun getTorchMaxStrength(): Int {
+        val activeCam = activeTorchCameraId()
+            ?: torchMaxStrengthMap.keys.firstOrNull()
+            ?: return 1
+        return (torchMaxStrengthMap[activeCam] ?: 1).coerceAtLeast(1)
+    }
+
+    fun toggleTorch(): Boolean {
+        val cm = cameraManager ?: return false
+        val active = activeTorchCameraId()
+        if (active != null) {
+            turnOffTorch(active)
+            return false
+        }
+        val candidate = torchMaxStrengthMap.keys.firstOrNull() ?: try {
+            cm.cameraIdList.firstOrNull { id ->
+                val chars = cm.getCameraCharacteristics(id)
+                val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                val lensFacing = chars.get(CameraCharacteristics.LENS_FACING)
+                hasFlash && lensFacing == CameraCharacteristics.LENS_FACING_BACK
+            } ?: cm.cameraIdList.firstOrNull { id ->
+                cm.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            }
+        } catch (_: Throwable) {
+            null
+        } ?: return false
+        return try {
+            cm.setTorchMode(candidate, true)
+            true
+        } catch (t: Throwable) {
+            Log.w(ModuleMain.TAG, "Failed to toggle torch ($candidate): ${t.message}")
+            false
+        }
+    }
+
+    fun isHotspotActive(): Boolean = isHotspotEnabled
+
+    fun getHotspotClientCount(): Int = hotspotClientCount.coerceAtLeast(0)
+
+    fun getActiveBluetoothBattery(): Int {
+        val addr = activeBtAddress ?: findFirstNonIgnoredBtEntry()?.key ?: return -1
+        return btBatteryCache[addr] ?: -1
+    }
+
     fun setTorchStrength(cameraId: String? = null, level: Int) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val cm = cameraManager ?: return

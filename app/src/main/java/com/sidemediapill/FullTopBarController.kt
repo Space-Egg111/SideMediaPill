@@ -15,12 +15,10 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.media.MediaMetadata
 import android.media.session.PlaybackState
-import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
-import android.text.format.DateFormat
 import android.util.Log
 import android.util.TypedValue
 import android.view.GestureDetector
@@ -30,6 +28,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -38,28 +37,17 @@ import android.widget.TextView
 import androidx.dynamicanimation.animation.DynamicAnimation
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
-import java.util.Date
 import java.util.WeakHashMap
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 /**
  * Full Top-Bar Takeover mode for SideMediaPill.
  *
- * Renders a cutout-aware full-width capsule across `PhoneStatusBarView` that cleanly hides
- * stock status bar children while active (restoring their exact alpha and accessibility flags
- * when switching back to Compact Side Pill, locking the screen, or idling with
- * `fullBarRestoreWhenIdle` enabled).
- *
- * Features:
- * - Always-on idle HUD (live clock + date on the left, battery % on the right) or optional
- *   auto-restore of the stock bar when idle.
- * - Left wing: album art / activity icon + track title / activity title + live equalizer.
- * - Center: dynamic punch-hole cutout clearance computed from `DisplayCutout.boundingRects`.
- * - Right wing: synced lyrics (or artist / live activity readout) + interactive stack dots +
- *   built-in clock & battery %.
- * - Seamless bottom progress line clipped to the rounded capsule contour, including
- *   Android 16/17 `ProgressStyle` multi-segment bars.
+ * Replaces `PhoneStatusBarView`'s visible contents with a cutout-aware full-width capsule
+ * featuring live system telemetry (Wi-Fi, cellular/5G/LTE, VPN, Bluetooth, DND/silent, alarm,
+ * and battery capsule), animated border shimmer, opposite-wing synced lyrics, stack switcher
+ * dots, a seamless bottom progress line, and taps that open [CommandCenterOverlay] (exclusive
+ * to Full Top-Bar mode; Compact Side Pill continues using [ExpandedMediaCard]).
  */
 class FullTopBarController private constructor(
     private val context: Context,
@@ -79,17 +67,19 @@ class FullTopBarController private constructor(
     private val stackDotsView: StackDotsView,
     private val systemInfoGroup: LinearLayout,
     private val activeClockView: TextView,
-    private val batteryView: TextView
+    private val statusIconsView: TopBarStatusIconsView
 ) : LiveActivityManager.Listener,
+    TopBarTelemetryMonitor.Listener,
     PillPreferences.Listener,
     LyricsRepository.Listener,
     AutoExpandController.Listener {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val keyguardManager = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-    private var expandedCard: ExpandedMediaCard? = null
+    private var commandCenter: CommandCenterOverlay? = null
 
     private var settings: PillPreferences.Snapshot = PillPreferences.current
+    private var telemetry: TopBarTelemetryMonitor.Snapshot = TopBarTelemetryMonitor.current
     private var lastActivities: List<LiveActivityManager.LiveActivity> = emptyList()
     private var lastSelectedActivity: LiveActivityManager.LiveActivity? = null
     private var inlineExpansionState: AutoExpandController.InlineExpansionState =
@@ -103,9 +93,6 @@ class FullTopBarController private constructor(
     private var lastArtCacheKey: String? = null
     private var isBarVisible = false
     private var receiversRegistered = false
-
-    private var batteryPercent: Int = -1
-    private var isBatteryCharging: Boolean = false
 
     private val savedStockChildState = WeakHashMap<View, Pair<Float, Int>>()
     private var stockHidden = false
@@ -121,21 +108,11 @@ class FullTopBarController private constructor(
     private var fillAnimator: ValueAnimator? = null
     private var borderAnimator: ValueAnimator? = null
     private var progressColorAnimator: ValueAnimator? = null
+    private var shimmerAnimator: ValueAnimator? = null
 
-    private val statusReceiver = object : BroadcastReceiver() {
+    private val keyguardReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
-            when (intent?.action) {
-                Intent.ACTION_BATTERY_CHANGED -> {
-                    readBatteryFromIntent(intent)
-                    updateClockAndBattery()
-                }
-                Intent.ACTION_TIME_TICK,
-                Intent.ACTION_TIME_CHANGED,
-                Intent.ACTION_TIMEZONE_CHANGED -> updateClockAndBattery()
-                Intent.ACTION_USER_PRESENT,
-                Intent.ACTION_SCREEN_ON,
-                Intent.ACTION_SCREEN_OFF -> renderState()
-            }
+            renderState()
         }
     }
 
@@ -200,8 +177,7 @@ class FullTopBarController private constructor(
         overlayRoot.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {
                 registerReceivers()
-                readStickyBattery()
-                updateClockAndBattery()
+                syncTelemetrySubscription()
                 LiveActivityManager.addListener(this@FullTopBarController, notifyImmediately = true)
                 PillPreferences.addListener(this@FullTopBarController, notifyImmediately = true)
                 LyricsRepository.addListener(this@FullTopBarController, notifyImmediately = true)
@@ -212,21 +188,22 @@ class FullTopBarController private constructor(
 
             override fun onViewDetachedFromWindow(v: View) {
                 unregisterReceivers()
+                TopBarTelemetryMonitor.release(this@FullTopBarController)
                 stopTickers()
+                stopShimmer()
                 cancelColorAnimators()
                 setStockChildrenHidden(false)
                 LiveActivityManager.removeListener(this@FullTopBarController)
                 PillPreferences.removeListener(this@FullTopBarController)
                 LyricsRepository.removeListener(this@FullTopBarController)
                 AutoExpandController.removeListener(this@FullTopBarController)
-                expandedCard?.dismissImmediate()
-                expandedCard = null
+                commandCenter?.dismissImmediate()
+                commandCenter = null
             }
         })
 
         registerReceivers()
-        readStickyBattery()
-        updateClockAndBattery()
+        syncTelemetrySubscription()
         LiveActivityManager.init(context)
         LiveActivityManager.addListener(this, notifyImmediately = true)
         PillPreferences.addListener(this, notifyImmediately = true)
@@ -235,24 +212,31 @@ class FullTopBarController private constructor(
         overlayRoot.post { applyCutoutLayout() }
     }
 
+    private fun syncTelemetrySubscription() {
+        val wantTelemetry = settings.enabled &&
+            settings.statusBarMode == PillPreferences.STATUS_BAR_MODE_FULL_BAR &&
+            overlayRoot.isAttachedToWindow
+        if (wantTelemetry) {
+            TopBarTelemetryMonitor.acquire(context, this)
+        } else {
+            TopBarTelemetryMonitor.release(this)
+        }
+    }
+
     private fun registerReceivers() {
         if (receiversRegistered) return
         receiversRegistered = true
         val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_TIME_TICK)
-            addAction(Intent.ACTION_TIME_CHANGED)
-            addAction(Intent.ACTION_TIMEZONE_CHANGED)
-            addAction(Intent.ACTION_BATTERY_CHANGED)
             addAction(Intent.ACTION_USER_PRESENT)
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
         }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                context.registerReceiver(statusReceiver, filter, Context.RECEIVER_EXPORTED)
+                context.registerReceiver(keyguardReceiver, filter, Context.RECEIVER_EXPORTED)
             } else {
                 @Suppress("DEPRECATION")
-                context.registerReceiver(statusReceiver, filter)
+                context.registerReceiver(keyguardReceiver, filter)
             }
         } catch (t: Throwable) {
             Reflect.warnOnce("fullTopBar.registerReceiver", "FullTopBar receiver registration failed: ${t.message}")
@@ -263,67 +247,27 @@ class FullTopBarController private constructor(
         if (!receiversRegistered) return
         receiversRegistered = false
         try {
-            context.unregisterReceiver(statusReceiver)
+            context.unregisterReceiver(keyguardReceiver)
         } catch (_: Throwable) {
         }
     }
 
-    private fun readStickyBattery() {
-        try {
-            val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-            if (intent != null) {
-                readBatteryFromIntent(intent)
-            }
-        } catch (_: Throwable) {
-        }
+    override fun onTelemetryChanged(snapshot: TopBarTelemetryMonitor.Snapshot) {
+        telemetry = snapshot
+        applyTelemetryViews()
+        syncShimmerState()
     }
 
-    private fun readBatteryFromIntent(intent: Intent) {
-        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
-        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
-        if (level >= 0 && scale > 0) {
-            batteryPercent = ((level * 100f) / scale).roundToInt().coerceIn(0, 100)
+    private fun applyTelemetryViews() {
+        val snap = telemetry
+        if (snap.timeText.isNotEmpty()) {
+            if (idleClockView.text?.toString() != snap.timeText) idleClockView.text = snap.timeText
+            if (activeClockView.text?.toString() != snap.timeText) activeClockView.text = snap.timeText
         }
-        val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
-        isBatteryCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-            status == BatteryManager.BATTERY_STATUS_FULL
-    }
-
-    private fun updateClockAndBattery() {
-        val now = Date()
-        val timePattern = if (DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm"
-        val timeStr = DateFormat.format(timePattern, now).toString()
-        val datePattern = DateFormat.getBestDateTimePattern(
-            context.resources.configuration.locales[0],
-            "EEEMMMd"
-        )
-        val dateStr = DateFormat.format(datePattern, now).toString()
-
-        if (idleClockView.text?.toString() != timeStr) {
-            idleClockView.text = timeStr
+        if (snap.dateText.isNotEmpty() && idleDateView.text?.toString() != snap.dateText) {
+            idleDateView.text = snap.dateText
         }
-        if (activeClockView.text?.toString() != timeStr) {
-            activeClockView.text = timeStr
-        }
-        if (idleDateView.text?.toString() != dateStr) {
-            idleDateView.text = dateStr
-        }
-
-        if (batteryPercent >= 0) {
-            val prefix = if (isBatteryCharging) "⚡" else ""
-            val label = "$prefix$batteryPercent%"
-            if (batteryView.text?.toString() != label) {
-                batteryView.text = label
-            }
-            val color = when {
-                isBatteryCharging -> 0xFF34D399.toInt()
-                batteryPercent <= 20 -> 0xFFFBBF24.toInt()
-                else -> 0xD8FFFFFF.toInt()
-            }
-            batteryView.setTextColor(color)
-        } else {
-            batteryView.text = ""
-        }
+        statusIconsView.snapshot = snap
     }
 
     override fun onPreferencesChanged(snapshot: PillPreferences.Snapshot) {
@@ -335,6 +279,7 @@ class FullTopBarController private constructor(
             TextUtils.TruncateAt.END
         }
         titleView.isSelected = snapshot.showMarqueeTitle
+        syncTelemetrySubscription()
         renderState()
     }
 
@@ -369,14 +314,14 @@ class FullTopBarController private constructor(
     override fun onRequestFullCardAutoExpand(activityId: String, durationMs: Long) {
         if (settings.statusBarMode != PillPreferences.STATUS_BAR_MODE_FULL_BAR) return
         if (!settings.enabled || keyguardManager?.isKeyguardLocked == true) return
-        val existing = expandedCard
+        val existing = commandCenter
         if (existing != null && existing.isShowing) return
-        showExpandedCard()
+        showCommandCenter()
     }
 
     override fun onRequestFullCardAutoDismiss() {
         if (settings.statusBarMode != PillPreferences.STATUS_BAR_MODE_FULL_BAR) return
-        val existing = expandedCard
+        val existing = commandCenter
         if (existing != null && existing.isShowing) {
             existing.dismiss()
         }
@@ -385,6 +330,38 @@ class FullTopBarController private constructor(
     private fun stopTickers() {
         mainHandler.removeCallbacks(timerTickRunnable)
         mainHandler.removeCallbacks(progressTickRunnable)
+    }
+
+    private fun syncShimmerState() {
+        val active = lastSelectedActivity
+        val shouldShimmer = isBarVisible && (
+            telemetry.isCharging ||
+                (active != null && (active.isPlaying || active.hasLiveTimer()))
+            )
+        if (shouldShimmer) {
+            val anim = shimmerAnimator ?: ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 3600L
+                repeatCount = ValueAnimator.INFINITE
+                interpolator = LinearInterpolator()
+                addUpdateListener { a ->
+                    capsuleDrawable.setShimmer(true, a.animatedValue as Float)
+                }
+                shimmerAnimator = this
+            }
+            if (!anim.isStarted) {
+                anim.start()
+            } else if (anim.isPaused) {
+                anim.resume()
+            }
+        } else {
+            stopShimmer()
+        }
+    }
+
+    private fun stopShimmer() {
+        shimmerAnimator?.cancel()
+        shimmerAnimator = null
+        capsuleDrawable.setShimmer(false, 0f)
     }
 
     private fun renderState() {
@@ -406,17 +383,19 @@ class FullTopBarController private constructor(
             overlayRoot.visibility = View.VISIBLE
             overlayRoot.animate().cancel()
             overlayRoot.alpha = 0f
-            overlayRoot.animate().alpha(1f).setDuration(220L).start()
+            overlayRoot.scaleY = 0.86f
+            overlayRoot.animate().alpha(1f).scaleY(1f).setDuration(240L).start()
             applyCutoutLayout()
         }
         setStockChildrenHidden(true)
-        updateClockAndBattery()
+        applyTelemetryViews()
 
         if (selected == null) {
             renderIdleState()
         } else {
             renderActiveState(selected)
         }
+        syncShimmerState()
     }
 
     private fun hideFullBar(isLocked: Boolean) {
@@ -426,6 +405,7 @@ class FullTopBarController private constructor(
             overlayRoot.visibility = View.GONE
             overlayRoot.alpha = 0f
         }
+        stopShimmer()
         setStockChildrenHidden(false)
         equalizerView.isPlaying = false
         capsuleDrawable.setProgress(false, 0f)
@@ -435,10 +415,10 @@ class FullTopBarController private constructor(
         lastRightContextText = null
         lastArtCacheKey = null
         if (isLocked) {
-            expandedCard?.dismissImmediate()
-            expandedCard = null
+            commandCenter?.dismissImmediate()
+            commandCenter = null
         } else if (settings.statusBarMode != PillPreferences.STATUS_BAR_MODE_FULL_BAR) {
-            expandedCard?.dismiss()
+            commandCenter?.dismiss()
         }
     }
 
@@ -456,12 +436,20 @@ class FullTopBarController private constructor(
 
         val showSysInfo = settings.fullBarShowSystemInfo
         systemInfoGroup.visibility = if (showSysInfo) View.VISIBLE else View.GONE
-        batteryView.visibility = if (showSysInfo && batteryPercent >= 0) View.VISIBLE else View.GONE
+        statusIconsView.compact = false
+        statusIconsView.visibility = if (showSysInfo) View.VISIBLE else View.GONE
 
         capsuleDrawable.setProgress(false, 0f)
+        val idleBorder = if (telemetry.isCharging) {
+            0xFF34D399.toInt()
+        } else if (telemetry.vpnActive) {
+            0xFF38BDF8.toInt()
+        } else {
+            0xFFFFFFFF.toInt()
+        }
         animateCapsuleColors(
             fill = defaultIdleFillColor(),
-            border = 0xFFFFFFFF.toInt(),
+            border = idleBorder,
             progress = ColorExtractor.DEFAULT_COLORS.vibrantAccent,
             idle = true
         )
@@ -522,7 +510,7 @@ class FullTopBarController private constructor(
         }
 
         if (trackChanged && lastTitleKey != titleKey) {
-            crossfadeText(titleView, titleText)
+            slideCrossfadeText(titleView, titleText, slideDp = 4f)
         } else if (titleView.text?.toString() != titleText) {
             titleView.text = titleText
         }
@@ -544,14 +532,14 @@ class FullTopBarController private constructor(
         if (!rightText.isNullOrBlank()) {
             rightContextView.visibility = View.VISIBLE
             if (lastRightContextText != null && lastRightContextText != rightText) {
-                crossfadeText(rightContextView, rightText)
+                slideCrossfadeText(rightContextView, rightText, slideDp = if (showingLyric) 6f else 3.5f)
             } else if (rightContextView.text?.toString() != rightText) {
                 rightContextView.text = rightText
             }
             rightContextView.isSelected = settings.showMarqueeTitle
             rightContextView.setTextColor(
                 if (showingLyric) {
-                    ColorExtractor.withAlpha(accent, 235)
+                    ColorExtractor.withAlpha(accent, 238)
                 } else {
                     0xCCFFFFFF.toInt()
                 }
@@ -562,7 +550,6 @@ class FullTopBarController private constructor(
             lastRightContextText = null
         }
 
-        // Stack switcher dots
         val stackCount = lastActivities.size
         val showDots = settings.fullBarShowStackDots && stackCount > 1
         stackDotsView.visibility = if (showDots) View.VISIBLE else View.GONE
@@ -572,13 +559,12 @@ class FullTopBarController private constructor(
             stackDotsView.accentColor = accent
         }
 
-        // Built-in right-wing clock + battery %
         val showSysInfo = settings.fullBarShowSystemInfo
         systemInfoGroup.visibility = if (showSysInfo) View.VISIBLE else View.GONE
         activeClockView.visibility = if (showSysInfo) View.VISIBLE else View.GONE
-        batteryView.visibility = if (showSysInfo && batteryPercent >= 0) View.VISIBLE else View.GONE
+        statusIconsView.compact = true
+        statusIconsView.visibility = if (showSysInfo) View.VISIBLE else View.GONE
 
-        // Colors & seamless bottom progress line
         val fill = if (settings.dynamicColors) {
             val blended = ColorExtractor.blendOverDark(selected.dominantColor, 0.30f, 0xFF0E1016.toInt())
             ColorExtractor.withAlpha(blended, 0xF0)
@@ -642,7 +628,6 @@ class FullTopBarController private constructor(
             capsuleDrawable.setProgress(true, fraction)
             return
         }
-
         if (activity.progressMax > 0 || activity.progressSegments.isNotEmpty()) {
             val maxVal = activity.progressMax.coerceAtLeast(1)
             val fraction = (activity.progressValue.toFloat() / maxVal.toFloat()).coerceIn(0f, 1f)
@@ -666,7 +651,6 @@ class FullTopBarController private constructor(
             stackDotsView.accentColor = progress
             return
         }
-
         if (fill != targetFillColor) {
             targetFillColor = fill
             fillAnimator?.cancel()
@@ -705,14 +689,21 @@ class FullTopBarController private constructor(
         progressColorAnimator = null
     }
 
-    private fun crossfadeText(view: TextView, newText: String) {
+    private fun slideCrossfadeText(view: TextView, newText: String, slideDp: Float) {
+        val offsetPx = dpF(slideDp)
         view.animate().cancel()
         view.animate()
             .alpha(0f)
+            .translationY(-offsetPx)
             .setDuration(110L)
             .withEndAction {
                 view.text = newText
-                view.animate().alpha(1f).setDuration(160L).start()
+                view.translationY = offsetPx
+                view.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setDuration(190L)
+                    .start()
             }
             .start()
     }
@@ -839,8 +830,8 @@ class FullTopBarController private constructor(
                 override fun onDown(e: MotionEvent): Boolean = true
 
                 override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                    if (!draggingHorizontally && lastSelectedActivity != null) {
-                        toggleExpandedCard()
+                    if (!draggingHorizontally) {
+                        toggleCommandCenter()
                     }
                     return true
                 }
@@ -855,17 +846,15 @@ class FullTopBarController private constructor(
             }
         )
 
-        // Vertical drags intentionally never call requestDisallowInterceptTouchEvent so SystemUI
-        // keeps native notification shade / Quick Settings pull-down handling.
+        // Vertical drags intentionally release to SystemUI so native shade/QS pull-down stays intact.
         capsuleView.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = event.rawX
                     downY = event.rawY
                     draggingHorizontally = false
-                    if (lastSelectedActivity != null) {
-                        gestureDetector.onTouchEvent(event)
-                    }
+                    v.animate().scaleX(0.975f).scaleY(0.94f).setDuration(80L).start()
+                    gestureDetector.onTouchEvent(event)
                     true
                 }
 
@@ -888,7 +877,7 @@ class FullTopBarController private constructor(
                         v.translationX = (dx * 0.25f).coerceIn(-dp(24).toFloat(), dp(24).toFloat())
                         true
                     } else if (abs(dy) > touchSlop && abs(dy) > abs(dx)) {
-                        // Release touch stream so SystemUI handles vertical pull-down smoothly.
+                        springRelease(v)
                         false
                     } else {
                         gestureDetector.onTouchEvent(event)
@@ -899,26 +888,24 @@ class FullTopBarController private constructor(
                 MotionEvent.ACTION_UP -> {
                     val dx = event.rawX - downX
                     val dy = event.rawY - downY
+                    springRelease(v)
                     if (draggingHorizontally) {
                         if (abs(dx) > swipeThreshold) {
                             performHorizontalSwipeAction(dx)
                         }
-                        springBack(v)
-                    } else if (lastSelectedActivity != null) {
-                        if (settings.doubleTapPlayPause) {
-                            gestureDetector.onTouchEvent(event)
-                        } else if (abs(dx) <= touchSlop && abs(dy) <= touchSlop) {
-                            toggleExpandedCard()
-                        }
+                        springBackX(v)
+                    } else if (settings.doubleTapPlayPause && lastSelectedActivity != null) {
+                        gestureDetector.onTouchEvent(event)
+                    } else if (abs(dx) <= touchSlop && abs(dy) <= touchSlop) {
+                        toggleCommandCenter()
                     }
                     true
                 }
 
                 MotionEvent.ACTION_CANCEL -> {
-                    if (lastSelectedActivity != null) {
-                        gestureDetector.onTouchEvent(event)
-                    }
-                    springBack(v)
+                    gestureDetector.onTouchEvent(event)
+                    springRelease(v)
+                    springBackX(v)
                     true
                 }
 
@@ -927,7 +914,18 @@ class FullTopBarController private constructor(
         }
     }
 
-    private fun springBack(v: View) {
+    private fun springRelease(v: View) {
+        SpringAnimation(v, DynamicAnimation.SCALE_X, 1f).apply {
+            spring.stiffness = 480f
+            spring.dampingRatio = 0.58f
+        }.start()
+        SpringAnimation(v, DynamicAnimation.SCALE_Y, 1f).apply {
+            spring.stiffness = 480f
+            spring.dampingRatio = 0.58f
+        }.start()
+    }
+
+    private fun springBackX(v: View) {
         SpringAnimation(v, DynamicAnimation.TRANSLATION_X, 0f).apply {
             spring.stiffness = SpringForce.STIFFNESS_MEDIUM
             spring.dampingRatio = SpringForce.DAMPING_RATIO_MEDIUM_BOUNCY
@@ -979,31 +977,31 @@ class FullTopBarController private constructor(
         }
     }
 
-    private fun toggleExpandedCard() {
+    private fun toggleCommandCenter() {
         HapticHelper.contextClick(capsuleView)
         AutoExpandController.cancelFullCardAutoDismiss()
-        val existing = expandedCard
+        val existing = commandCenter
         if (existing != null && existing.isShowing) {
             existing.dismiss()
             return
         }
-        showExpandedCard()
+        showCommandCenter()
     }
 
-    private fun showExpandedCard() {
+    private fun showCommandCenter() {
         MediaSessionStateHolder.refreshActiveSessions()
-        val card = ExpandedMediaCard(
+        val panel = CommandCenterOverlay(
             context = context,
             windowToken = overlayRoot.windowToken,
             onUserInteraction = { AutoExpandController.onUserInteractedWithExpandedCard() }
         ) {
             AutoExpandController.onExpandedCardClosed()
-            if (expandedCard != null && !expandedCard!!.isShowing) {
-                expandedCard = null
+            if (commandCenter != null && !commandCenter!!.isShowing) {
+                commandCenter = null
             }
         }
-        expandedCard = card
-        card.show()
+        commandCenter = panel
+        panel.show()
     }
 
     private fun defaultIdleFillColor(): Int = 0xEB0E1016.toInt()
@@ -1053,6 +1051,13 @@ class FullTopBarController private constructor(
             value.toFloat(),
             context.resources.displayMetrics
         ).toInt()
+
+    private fun dpF(value: Float): Float =
+        TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value,
+            context.resources.displayMetrics
+        )
 
     companion object {
         private const val FULL_BAR_TAG = "side_media_full_top_bar"
@@ -1115,7 +1120,6 @@ class FullTopBarController private constructor(
                 setPaddingRelative(dp(10), 0, dp(10), 0)
             }
 
-            // Left wing: Idle clock/date OR active art + title + equalizer
             val leftWing = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -1168,7 +1172,6 @@ class FullTopBarController private constructor(
 
             val cutoutSpacer = Space(ctx)
 
-            // Right wing: Synced lyrics / artist / readout + stack dots + clock & battery %
             val rightWing = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.END or Gravity.CENTER_VERTICAL
@@ -1182,7 +1185,7 @@ class FullTopBarController private constructor(
                 marqueeRepeatLimit = -1
                 isSelected = true
                 gravity = Gravity.END or Gravity.CENTER_VERTICAL
-                setPaddingRelative(0, 0, dp(7), 0)
+                setPaddingRelative(0, 0, dp(6), 0)
                 visibility = View.GONE
             }
             val stackDotsView = StackDotsView(ctx).apply {
@@ -1195,23 +1198,16 @@ class FullTopBarController private constructor(
             }
             val activeClockView = TextView(ctx).apply {
                 setTextColor(0xE6FFFFFF.toInt())
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 fontFeatureSettings = "tnum"
                 isSingleLine = true
-                setPaddingRelative(dp(6), 0, 0, 0)
+                setPaddingRelative(dp(4), 0, dp(5), 0)
                 visibility = View.GONE
             }
-            val batteryView = TextView(ctx).apply {
-                setTextColor(0xD8FFFFFF.toInt())
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                fontFeatureSettings = "tnum"
-                isSingleLine = true
-                setPaddingRelative(dp(6), 0, 0, 0)
-            }
+            val statusIconsView = TopBarStatusIconsView(ctx)
             systemInfoGroup.addView(activeClockView)
-            systemInfoGroup.addView(batteryView)
+            systemInfoGroup.addView(statusIconsView)
 
             rightWing.addView(rightContextView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             rightWing.addView(stackDotsView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -1259,7 +1255,7 @@ class FullTopBarController private constructor(
                 stackDotsView = stackDotsView,
                 systemInfoGroup = systemInfoGroup,
                 activeClockView = activeClockView,
-                batteryView = batteryView
+                statusIconsView = statusIconsView
             )
         }
     }

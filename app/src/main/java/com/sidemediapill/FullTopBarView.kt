@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
@@ -42,11 +43,19 @@ internal class FullBarCapsuleDrawable(
     private val rect = RectF()
     private val segRect = RectF()
     private val clipPath = Path()
+    private val shimmerMatrix = Matrix()
+    private var shimmerPhase = 0f
+    private var shimmerActive = false
+    private var shimmerShader: LinearGradient? = null
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = strokeWidthPx
+    }
+    private val shimmerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = strokeWidthPx * 1.4f
     }
     private val progressTrackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -71,6 +80,14 @@ internal class FullBarCapsuleDrawable(
             changed = true
         }
         if (changed) invalidateSelf()
+    }
+
+    fun setShimmer(active: Boolean, phase: Float) {
+        val wrapped = ((phase % 1f) + 1f) % 1f
+        if (shimmerActive == active && shimmerPhase == wrapped) return
+        shimmerActive = active
+        shimmerPhase = wrapped
+        invalidateSelf()
     }
 
     fun setProgress(
@@ -126,6 +143,22 @@ internal class FullBarCapsuleDrawable(
                 SHADER_STOPS,
                 Shader.TileMode.CLAMP
             )
+            val span = (rect.width() * 0.28f).coerceAtLeast(32f)
+            shimmerShader = LinearGradient(
+                0f,
+                0f,
+                span,
+                0f,
+                intArrayOf(
+                    Color.TRANSPARENT,
+                    ColorExtractor.withAlpha(borderAccentColor, 220),
+                    ColorExtractor.withAlpha(Color.WHITE, 190),
+                    ColorExtractor.withAlpha(borderAccentColor, 220),
+                    Color.TRANSPARENT
+                ),
+                SHIMMER_STOPS,
+                Shader.TileMode.CLAMP
+            )
         }
 
         fillPaint.color = fillColor
@@ -178,11 +211,24 @@ internal class FullBarCapsuleDrawable(
         }
 
         canvas.drawRoundRect(rect, cornerRadius, cornerRadius, strokePaint)
+        if (shimmerActive) {
+            val sShader = shimmerShader
+            if (sShader != null) {
+                val span = (rect.width() * 0.28f).coerceAtLeast(32f)
+                val tx = rect.left - span + (rect.width() + span * 2f) * shimmerPhase
+                shimmerMatrix.setTranslate(tx, 0f)
+                sShader.setLocalMatrix(shimmerMatrix)
+                shimmerPaint.shader = sShader
+                canvas.drawRoundRect(rect, cornerRadius, cornerRadius, shimmerPaint)
+                shimmerPaint.shader = null
+            }
+        }
     }
 
     override fun setAlpha(alpha: Int) {
         fillPaint.alpha = alpha
         strokePaint.alpha = alpha
+        shimmerPaint.alpha = alpha
         progressTrackPaint.alpha = alpha
         progressFillPaint.alpha = alpha
         invalidateSelf()
@@ -191,6 +237,7 @@ internal class FullBarCapsuleDrawable(
     override fun setColorFilter(colorFilter: ColorFilter?) {
         fillPaint.colorFilter = colorFilter
         strokePaint.colorFilter = colorFilter
+        shimmerPaint.colorFilter = colorFilter
         progressTrackPaint.colorFilter = colorFilter
         progressFillPaint.colorFilter = colorFilter
         invalidateSelf()
@@ -201,6 +248,7 @@ internal class FullBarCapsuleDrawable(
 
     private companion object {
         val SHADER_STOPS = floatArrayOf(0f, 0.5f, 1f)
+        val SHIMMER_STOPS = floatArrayOf(0f, 0.3f, 0.5f, 0.7f, 1f)
     }
 }
 
