@@ -550,11 +550,11 @@ object HardwareActivityController : PillPreferences.Listener {
 
     private fun readBluetoothBattery(device: BluetoothDevice): Int {
         val addr = device.address
-        val reflected = try {
-            BluetoothDevice::class.java.getMethod("getBatteryLevel").invoke(device) as? Int
-        } catch (_: Throwable) {
-            null
-        }
+        val reflected = Reflect.invokeForResult(
+            "bluetooth.getBatteryLevel",
+            Reflect.method("bluetooth.getBatteryLevel", BluetoothDevice::class.java, "getBatteryLevel"),
+            device
+        ) as? Int
         if (reflected != null && reflected in 0..100) {
             if (addr != null) btBatteryCache[addr] = reflected
             return reflected
@@ -674,26 +674,16 @@ object HardwareActivityController : PillPreferences.Listener {
 
         var invoked = false
         a2dpProxy?.let { proxy ->
-            try {
-                BluetoothA2dp::class.java.getMethod("disconnect", BluetoothDevice::class.java)
-                    .invoke(proxy, device)
-                invoked = true
-            } catch (_: Throwable) {
-            }
+            val method = Reflect.method("a2dp.disconnect", BluetoothA2dp::class.java, "disconnect", BluetoothDevice::class.java)
+            if (Reflect.invokeUnit("a2dp.disconnect", method, proxy, device)) invoked = true
         }
         headsetProxy?.let { proxy ->
-            try {
-                BluetoothHeadset::class.java.getMethod("disconnect", BluetoothDevice::class.java)
-                    .invoke(proxy, device)
-                invoked = true
-            } catch (_: Throwable) {
-            }
+            val method = Reflect.method("headset.disconnect", BluetoothHeadset::class.java, "disconnect", BluetoothDevice::class.java)
+            if (Reflect.invokeUnit("headset.disconnect", method, proxy, device)) invoked = true
         }
         if (!invoked) {
-            try {
-                BluetoothDevice::class.java.getMethod("disconnect").invoke(device)
-            } catch (_: Throwable) {
-            }
+            val method = Reflect.method("device.disconnect", BluetoothDevice::class.java, "disconnect")
+            Reflect.invokeUnit("device.disconnect", method, device)
         }
 
         connectedA2dpDevices.remove(targetAddr)
