@@ -233,6 +233,7 @@ class StatusBarMediaPillController private constructor(
     }
 
     override fun onRequestFullCardAutoExpand(activityId: String, durationMs: Long) {
+        if (settings.statusBarMode != PillPreferences.STATUS_BAR_MODE_COMPACT_PILL) return
         if (keyguardManager?.isKeyguardLocked == true || !settings.enabled) return
         val existing = expandedCard
         if (existing != null && existing.isShowing) {
@@ -254,6 +255,7 @@ class StatusBarMediaPillController private constructor(
     }
 
     override fun onRequestFullCardAutoDismiss() {
+        if (settings.statusBarMode != PillPreferences.STATUS_BAR_MODE_COMPACT_PILL) return
         val existing = expandedCard
         if (existing != null && existing.isShowing) {
             existing.dismiss()
@@ -342,7 +344,9 @@ class StatusBarMediaPillController private constructor(
             if (titleView.isSelected) titleView.isSelected = false
         }
 
-        if (!snapshot.enabled) {
+        val compactActive = settings.enabled &&
+            settings.statusBarMode == PillPreferences.STATUS_BAR_MODE_COMPACT_PILL
+        if (!compactActive) {
             if (pillView.visibility != View.GONE) {
                 pillView.visibility = View.GONE
             }
@@ -397,7 +401,9 @@ class StatusBarMediaPillController private constructor(
         mainHandler.removeCallbacks(timerTickRunnable)
 
         val isLocked = keyguardManager?.isKeyguardLocked == true
-        if (!settings.enabled || selected == null || isLocked) {
+        val compactActive = settings.enabled &&
+            settings.statusBarMode == PillPreferences.STATUS_BAR_MODE_COMPACT_PILL
+        if (!compactActive || selected == null || isLocked) {
             pendingCrossfadeText = null
             lastArtCacheKey = null
             if (pillView.visibility != View.GONE) {
@@ -682,6 +688,7 @@ class StatusBarMediaPillController private constructor(
 
     private fun syncNativeChipSuppression() {
         val shouldSuppress = settings.enabled &&
+            settings.statusBarMode == PillPreferences.STATUS_BAR_MODE_COMPACT_PILL &&
             settings.absorbSystemChips &&
             LiveActivityManager.hasAbsorbedSystemActivities()
 
@@ -704,6 +711,7 @@ class StatusBarMediaPillController private constructor(
                     Log.i(ModuleMain.TAG, "Suppressing native chip: ${chip.javaClass.simpleName}(${resolveIdEntryName(chip.id)})")
                     chip.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
                         val suppressNow = settings.enabled &&
+                            settings.statusBarMode == PillPreferences.STATUS_BAR_MODE_COMPACT_PILL &&
                             settings.absorbSystemChips &&
                             LiveActivityManager.hasAbsorbedSystemActivities()
                         if (suppressNow && v.visibility != View.GONE) {

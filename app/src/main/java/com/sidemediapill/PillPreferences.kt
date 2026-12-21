@@ -58,6 +58,15 @@ object PillPreferences {
     const val KEY_AUTO_EXPAND_BLUETOOTH = "auto_expand_bluetooth"
     const val KEY_AUTO_EXPAND_CHARGING = "auto_expand_charging"
     const val KEY_AUTO_EXPAND_TIMER_NAV = "auto_expand_timer_nav"
+    const val KEY_STATUS_BAR_MODE = "status_bar_mode"
+    const val KEY_FULL_BAR_RESTORE_WHEN_IDLE = "full_bar_restore_when_idle"
+    const val KEY_FULL_BAR_SHOW_LYRICS = "full_bar_show_lyrics"
+    const val KEY_FULL_BAR_SHOW_PROGRESS = "full_bar_show_progress"
+    const val KEY_FULL_BAR_SHOW_SYSTEM_INFO = "full_bar_show_system_info"
+    const val KEY_FULL_BAR_SHOW_STACK_DOTS = "full_bar_show_stack_dots"
+
+    const val STATUS_BAR_MODE_COMPACT_PILL = "compact_pill"
+    const val STATUS_BAR_MODE_FULL_BAR = "full_bar"
 
     const val SWIPE_SKIP_TRACK = "skip_track"
     const val SWIPE_PLAY_PAUSE = "play_pause"
@@ -173,7 +182,13 @@ object PillPreferences {
         val autoExpandTrackChange: Boolean = true,
         val autoExpandBluetooth: Boolean = true,
         val autoExpandCharging: Boolean = true,
-        val autoExpandTimerNav: Boolean = true
+        val autoExpandTimerNav: Boolean = true,
+        val statusBarMode: String = STATUS_BAR_MODE_COMPACT_PILL,
+        val fullBarRestoreWhenIdle: Boolean = false,
+        val fullBarShowLyrics: Boolean = true,
+        val fullBarShowProgress: Boolean = true,
+        val fullBarShowSystemInfo: Boolean = true,
+        val fullBarShowStackDots: Boolean = true
     )
 
     interface Listener {
@@ -210,6 +225,12 @@ object PillPreferences {
                     it == AUTO_EXPAND_INLINE ||
                     it == AUTO_EXPAND_FULL
             } ?: AUTO_EXPAND_INLINE
+
+        val statusBarMode = prefs.getString(KEY_STATUS_BAR_MODE, STATUS_BAR_MODE_COMPACT_PILL)
+            ?.takeIf {
+                it == STATUS_BAR_MODE_COMPACT_PILL ||
+                    it == STATUS_BAR_MODE_FULL_BAR
+            } ?: STATUS_BAR_MODE_COMPACT_PILL
 
         val rawBtTimeout = prefs.getInt(KEY_BT_ACTIVITY_TIMEOUT_SEC, DEFAULT_BT_ACTIVITY_TIMEOUT_SEC)
         val btTimeoutSec = if (rawBtTimeout <= 0) 0 else rawBtTimeout.coerceIn(5, MAX_BT_ACTIVITY_TIMEOUT_SEC)
@@ -272,7 +293,13 @@ object PillPreferences {
             autoExpandTrackChange = prefs.getBoolean(KEY_AUTO_EXPAND_TRACK_CHANGE, true),
             autoExpandBluetooth = prefs.getBoolean(KEY_AUTO_EXPAND_BLUETOOTH, true),
             autoExpandCharging = prefs.getBoolean(KEY_AUTO_EXPAND_CHARGING, true),
-            autoExpandTimerNav = prefs.getBoolean(KEY_AUTO_EXPAND_TIMER_NAV, true)
+            autoExpandTimerNav = prefs.getBoolean(KEY_AUTO_EXPAND_TIMER_NAV, true),
+            statusBarMode = statusBarMode,
+            fullBarRestoreWhenIdle = prefs.getBoolean(KEY_FULL_BAR_RESTORE_WHEN_IDLE, false),
+            fullBarShowLyrics = prefs.getBoolean(KEY_FULL_BAR_SHOW_LYRICS, true),
+            fullBarShowProgress = prefs.getBoolean(KEY_FULL_BAR_SHOW_PROGRESS, true),
+            fullBarShowSystemInfo = prefs.getBoolean(KEY_FULL_BAR_SHOW_SYSTEM_INFO, true),
+            fullBarShowStackDots = prefs.getBoolean(KEY_FULL_BAR_SHOW_STACK_DOTS, true)
         )
     }
 

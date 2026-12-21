@@ -72,6 +72,7 @@ class ModuleMain : XposedModule() {
                             LiveActivityManager.init(view.context)
                             syncInitialNotifications()
                             StatusBarMediaPillController.attachIfNeeded(view)
+                            FullTopBarController.attachIfNeeded(view)
                         } catch (t: Throwable) {
                             log(Log.ERROR, TAG, "Failed to attach media pill", t)
                         }

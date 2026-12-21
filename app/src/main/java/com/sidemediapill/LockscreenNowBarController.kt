@@ -967,6 +967,7 @@ class LockscreenNowBarController private constructor(
             Handler(Looper.getMainLooper()).post {
                 activeController?.evaluateLockscreenState()
                 StatusBarMediaPillController.onKeyguardStateChanged()
+                FullTopBarController.onKeyguardStateChanged()
             }
         }
 
@@ -974,6 +975,7 @@ class LockscreenNowBarController private constructor(
             Handler(Looper.getMainLooper()).post {
                 activeController?.evaluateLockscreenState()
                 StatusBarMediaPillController.onKeyguardStateChanged()
+                FullTopBarController.onKeyguardStateChanged()
             }
         }
 

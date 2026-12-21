@@ -295,6 +295,22 @@ class MainActivity : AppCompatActivity(), App.ServiceStateListener {
             binding.switchAutoExpandBluetooth.isChecked = snap.autoExpandBluetooth
             binding.switchAutoExpandCharging.isChecked = snap.autoExpandCharging
             binding.switchAutoExpandTimerNav.isChecked = snap.autoExpandTimerNav
+
+            val modeChipId = if (snap.statusBarMode == PillPreferences.STATUS_BAR_MODE_FULL_BAR) {
+                R.id.chip_mode_full_bar
+            } else {
+                R.id.chip_mode_compact_pill
+            }
+            binding.chipsStatusBarMode.check(modeChipId)
+            binding.switchFullBarRestoreIdle.isChecked = snap.fullBarRestoreWhenIdle
+            binding.switchFullBarLyrics.isChecked = snap.fullBarShowLyrics
+            binding.switchFullBarProgress.isChecked = snap.fullBarShowProgress
+            binding.switchFullBarSystemInfo.isChecked = snap.fullBarShowSystemInfo
+            binding.switchFullBarStackDots.isChecked = snap.fullBarShowStackDots
+            updateFullBarOptionsVisualState(
+                fullBarSelected = snap.statusBarMode == PillPreferences.STATUS_BAR_MODE_FULL_BAR,
+                controlsEnabled = mService != null
+            )
         } finally {
             isBindingUi = false
         }
@@ -635,6 +651,58 @@ class MainActivity : AppCompatActivity(), App.ServiceStateListener {
                 editPrefs { putBoolean(PillPreferences.KEY_AUTO_EXPAND_TIMER_NAV, isChecked) }
             }
         }
+
+        binding.chipsStatusBarMode.setOnCheckedStateChangeListener { _, checkedIds ->
+            if (isBindingUi || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
+            val isFullBar = checkedIds.first() == R.id.chip_mode_full_bar
+            val mode = if (isFullBar) {
+                PillPreferences.STATUS_BAR_MODE_FULL_BAR
+            } else {
+                PillPreferences.STATUS_BAR_MODE_COMPACT_PILL
+            }
+            updateFullBarOptionsVisualState(isFullBar, mService != null)
+            editPrefs { putString(PillPreferences.KEY_STATUS_BAR_MODE, mode) }
+        }
+
+        binding.switchFullBarRestoreIdle.setOnCheckedChangeListener { _, isChecked ->
+            if (!isBindingUi) {
+                editPrefs { putBoolean(PillPreferences.KEY_FULL_BAR_RESTORE_WHEN_IDLE, isChecked) }
+            }
+        }
+
+        binding.switchFullBarLyrics.setOnCheckedChangeListener { _, isChecked ->
+            if (!isBindingUi) {
+                editPrefs { putBoolean(PillPreferences.KEY_FULL_BAR_SHOW_LYRICS, isChecked) }
+            }
+        }
+
+        binding.switchFullBarProgress.setOnCheckedChangeListener { _, isChecked ->
+            if (!isBindingUi) {
+                editPrefs { putBoolean(PillPreferences.KEY_FULL_BAR_SHOW_PROGRESS, isChecked) }
+            }
+        }
+
+        binding.switchFullBarSystemInfo.setOnCheckedChangeListener { _, isChecked ->
+            if (!isBindingUi) {
+                editPrefs { putBoolean(PillPreferences.KEY_FULL_BAR_SHOW_SYSTEM_INFO, isChecked) }
+            }
+        }
+
+        binding.switchFullBarStackDots.setOnCheckedChangeListener { _, isChecked ->
+            if (!isBindingUi) {
+                editPrefs { putBoolean(PillPreferences.KEY_FULL_BAR_SHOW_STACK_DOTS, isChecked) }
+            }
+        }
+    }
+
+    private fun updateFullBarOptionsVisualState(fullBarSelected: Boolean, controlsEnabled: Boolean) {
+        val active = fullBarSelected && controlsEnabled
+        binding.fullBarOptionsContainer.alpha = if (fullBarSelected) 1f else 0.45f
+        binding.switchFullBarRestoreIdle.isEnabled = active
+        binding.switchFullBarLyrics.isEnabled = active
+        binding.switchFullBarProgress.isEnabled = active
+        binding.switchFullBarSystemInfo.isEnabled = active
+        binding.switchFullBarStackDots.isEnabled = active
     }
 
     private fun editPrefs(block: SharedPreferences.Editor.() -> Unit) {
@@ -703,6 +771,11 @@ class MainActivity : AppCompatActivity(), App.ServiceStateListener {
         binding.switchAutoExpandBluetooth.isEnabled = enabled
         binding.switchAutoExpandCharging.isEnabled = enabled
         binding.switchAutoExpandTimerNav.isEnabled = enabled
+        binding.chipsStatusBarMode.isEnabled = enabled
+        binding.chipModeCompactPill.isEnabled = enabled
+        binding.chipModeFullBar.isEnabled = enabled
+        val isFullBar = binding.chipsStatusBarMode.checkedChipId == R.id.chip_mode_full_bar
+        updateFullBarOptionsVisualState(isFullBar, enabled)
     }
 
     private fun formatBtTimeout(sec: Int): String {
