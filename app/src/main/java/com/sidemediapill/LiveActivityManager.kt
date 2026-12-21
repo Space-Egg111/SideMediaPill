@@ -471,14 +471,8 @@ object LiveActivityManager : MediaSessionStateHolder.Listener, PillPreferences.L
 
     private fun extractSbn(entry: Any): StatusBarNotification? {
         if (entry is StatusBarNotification) return entry
-        return try {
-            val getSbn = entry.javaClass.methods.firstOrNull {
-                it.name == "getSbn" && it.parameterCount == 0
-            }
-            getSbn?.invoke(entry) as? StatusBarNotification
-        } catch (_: Throwable) {
-            null
-        }
+        val getSbn = Reflect.method("notifEntry.getSbn", entry.javaClass, "getSbn")
+        return Reflect.invokeForResult("notifEntry.getSbn", getSbn, entry) as? StatusBarNotification
     }
 
     private fun buildMediaActivity(

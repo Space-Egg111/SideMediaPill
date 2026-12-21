@@ -41,15 +41,12 @@ class ModuleMain : XposedModule() {
         if (hookInstalled.get()) return
 
         try {
-            val statusBarViewClass = try {
-                Class.forName(
-                    "com.android.systemui.statusbar.phone.PhoneStatusBarView",
-                    false,
-                    param.classLoader
-                )
-            } catch (_: ClassNotFoundException) {
-                return
-            }
+            val statusBarViewClass = Reflect.forName(
+                "systemui.phoneStatusBarView",
+                "com.android.systemui.statusbar.phone.PhoneStatusBarView",
+                false,
+                param.classLoader
+            ) ?: return
 
             if (!hookInstalled.compareAndSet(false, true)) return
             log(Log.INFO, TAG, "Hooking $SYSTEM_UI_PACKAGE")
@@ -103,20 +100,18 @@ class ModuleMain : XposedModule() {
 
     private fun hookKeyguardStateController(classLoader: ClassLoader) {
         try {
-            val kscImplClass = Class.forName(
+            val kscImplClass = Reflect.forName(
+                "systemui.kscImpl",
                 "com.android.systemui.statusbar.policy.KeyguardStateControllerImpl",
                 false,
                 classLoader
+            ) ?: return
+            val callbackInterface = Reflect.forName(
+                "systemui.kscCallback",
+                "com.android.systemui.statusbar.policy.KeyguardStateController\$Callback",
+                false,
+                classLoader
             )
-            val callbackInterface = try {
-                Class.forName(
-                    "com.android.systemui.statusbar.policy.KeyguardStateController\$Callback",
-                    false,
-                    classLoader
-                )
-            } catch (_: Throwable) {
-                null
-            }
 
             val callbackProxy = callbackInterface?.let { cbClass ->
                 java.lang.reflect.Proxy.newProxyInstance(
@@ -138,12 +133,19 @@ class ModuleMain : XposedModule() {
                     val instance = chain.thisObject
                     if (instance != null) {
                         LockscreenNowBarController.setKeyguardStateController(instance)
-                        if (callbackProxy != null && callbackInterface != null) {
-                            try {
-                                kscImplClass.getMethod("addCallback", callbackInterface)
-                                    .invoke(instance, callbackProxy)
-                            } catch (_: Throwable) {
-                            }
+                        if (callbackProxy != null) {
+                            val addCallback = Reflect.method(
+                                "systemui.kscImpl.addCallback",
+                                kscImplClass,
+                                "addCallback",
+                                callbackInterface
+                            )
+                            Reflect.invokeUnit(
+                                "systemui.kscImpl.addCallback",
+                                addCallback,
+                                instance,
+                                callbackProxy
+                            )
                         }
                     }
                     res
@@ -213,18 +215,29 @@ class ModuleMain : XposedModule() {
                 return
             }
         }
+        Reflect.warnOnce(
+            "systemui.shadeWindowView",
+            "No NotificationShadeWindowView candidate resolved/hooked (${candidates.joinToString()})"
+        )
     }
 
     private fun hookKeyguardBottomAreaView(classLoader: ClassLoader) {
         try {
-            val kbaClass = Class.forName(
+            val kbaClass = Reflect.forName(
+                "systemui.keyguardBottomAreaView",
                 "com.android.systemui.statusbar.phone.KeyguardBottomAreaView",
                 false,
                 classLoader
-            )
+            ) ?: return
             val inflateMethod = findDeclaredOrSuperMethod(kbaClass, "onFinishInflate")
                 ?: findDeclaredOrSuperMethod(kbaClass, "onAttachedToWindow")
-                ?: return
+            if (inflateMethod == null) {
+                Reflect.warnOnce(
+                    "systemui.keyguardBottomAreaView.lifecycle",
+                    "Neither onFinishInflate nor onAttachedToWindow found on KeyguardBottomAreaView"
+                )
+                return
+            }
             hook(inflateMethod).intercept { chain ->
                 val res = chain.proceed()
                 val view = chain.thisObject as? android.view.View
@@ -273,17 +286,20 @@ class ModuleMain : XposedModule() {
             if (hooked > 0) {
                 log(Log.INFO, TAG, "Hooked NotificationEntryManager ($hooked SBN methods)")
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            // NotificationEntryManager was removed in the modern SystemUI notif pipeline (expected on Android 13+).
+            log(Log.DEBUG, TAG, "NotificationEntryManager unavailable (using NotifCollection): ${t.message}")
         }
     }
 
     private fun hookNotificationListener(classLoader: ClassLoader) {
         try {
-            val listenerClass = Class.forName(
+            val listenerClass = Reflect.forName(
+                "systemui.notificationListener",
                 "com.android.systemui.statusbar.NotificationListener",
                 false,
                 classLoader
-            )
+            ) ?: return
 
             for (ctor in listenerClass.declaredConstructors) {
                 hook(ctor).intercept { chain ->
@@ -295,8 +311,9 @@ class ModuleMain : XposedModule() {
                 }
             }
 
-            findDeclaredOrSuperMethod(listenerClass, "onListenerConnected")?.let { method ->
-                hook(method).intercept { chain ->
+            val onListenerConnected = findDeclaredOrSuperMethod(listenerClass, "onListenerConnected")
+            if (onListenerConnected != null) {
+                hook(onListenerConnected).intercept { chain ->
                     val res = chain.proceed()
                     val listener = chain.thisObject as? android.service.notification.NotificationListenerService
                     if (listener != null) {
@@ -305,6 +322,11 @@ class ModuleMain : XposedModule() {
                     }
                     res
                 }
+            } else {
+                Reflect.warnOnce(
+                    "systemui.notificationListener.onListenerConnected",
+                    "onListenerConnected not found on NotificationListener"
+                )
             }
 
             for (method in listenerClass.declaredMethods) {
@@ -341,11 +363,12 @@ class ModuleMain : XposedModule() {
 
     private fun hookNotifCollection(classLoader: ClassLoader) {
         try {
-            val notifCollectionClass = Class.forName(
+            val notifCollectionClass = Reflect.forName(
+                "systemui.notifCollection",
                 "com.android.systemui.statusbar.notification.collection.NotifCollection",
                 false,
                 classLoader
-            )
+            ) ?: return
 
             for (ctor in notifCollectionClass.declaredConstructors) {
                 hook(ctor).intercept { chain ->
@@ -396,16 +419,18 @@ class ModuleMain : XposedModule() {
     private fun syncInitialNotifications() {
         notificationListenerRef?.let { syncFromListener(it) }
         val collection = notifCollectionRef ?: return
-        try {
-            val getAllNotifs = collection.javaClass.methods.firstOrNull {
-                it.name == "getAllNotifs" && it.parameterCount == 0
-            }
-            val entries = getAllNotifs?.invoke(collection) as? Collection<*>
-            if (entries != null) {
-                LiveActivityManager.syncFromCollectionEntries(entries)
-            }
-        } catch (t: Throwable) {
-            log(Log.WARN, TAG, "Failed to sync initial NotifCollection entries: ${t.message}")
+        val getAllNotifs = Reflect.method(
+            "systemui.notifCollection.getAllNotifs",
+            collection.javaClass,
+            "getAllNotifs"
+        )
+        val entries = Reflect.invokeForResult(
+            "systemui.notifCollection.getAllNotifs",
+            getAllNotifs,
+            collection
+        ) as? Collection<*>
+        if (entries != null) {
+            LiveActivityManager.syncFromCollectionEntries(entries)
         }
     }
 

@@ -930,11 +930,9 @@ class LockscreenNowBarController private constructor(
 
     private fun invokeBooleanMethod(target: Any?, methodName: String): Boolean? {
         if (target == null) return null
-        return try {
-            target.javaClass.getMethod(methodName).invoke(target) as? Boolean
-        } catch (_: Throwable) {
-            null
-        }
+        val key = "keyguard.$methodName"
+        val method = Reflect.method(key, target.javaClass, methodName)
+        return Reflect.invokeForResult(key, method, target) as? Boolean
     }
 
     private fun dp(value: Int): Int =

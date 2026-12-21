@@ -3281,11 +3281,18 @@ class ExpandedMediaCard(
                         .setUsage(AudioAttributes.USAGE_MEDIA)
                         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                         .build()
-                    val method = AudioManager::class.java.getMethod(
+                    val method = Reflect.method(
+                        "audio.getDevicesForAttributes",
+                        AudioManager::class.java,
                         "getDevicesForAttributes",
                         AudioAttributes::class.java
                     )
-                    val routed = method.invoke(am, attrs) as? List<*>
+                    val routed = Reflect.invokeForResult(
+                        "audio.getDevicesForAttributes",
+                        method,
+                        am,
+                        attrs
+                    ) as? List<*>
                     val info = routed?.firstOrNull { it is AudioDeviceInfo } as? AudioDeviceInfo
                     if (info != null) {
                         return mapAudioDeviceInfoToRoute(info)

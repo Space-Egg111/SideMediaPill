@@ -830,49 +830,101 @@ object HardwareActivityController : PillPreferences.Listener {
 
     private fun checkInitialHotspotState() {
         val wm = wifiManager ?: return
-        try {
-            val enabled = WifiManager::class.java.getMethod("isWifiApEnabled").invoke(wm) as? Boolean
-            if (enabled == true) {
-                isHotspotEnabled = true
-                hotspotStartElapsedMs = SystemClock.elapsedRealtime()
-                syncHotspotActivity(isNewTurnOn = false)
-            }
-        } catch (_: Throwable) {
+        val method = Reflect.method("wifi.isWifiApEnabled", WifiManager::class.java, "isWifiApEnabled")
+        val enabled = Reflect.invokeForResult("wifi.isWifiApEnabled", method, wm) as? Boolean
+        if (enabled == true) {
+            isHotspotEnabled = true
+            hotspotStartElapsedMs = SystemClock.elapsedRealtime()
+            syncHotspotActivity(isNewTurnOn = false)
         }
     }
 
     private fun registerHotspotCallbacks(context: Context) {
         val wm = wifiManager
         if (wm != null) {
-            try {
-                val callbackClass = Class.forName("android.net.wifi.WifiManager\$SoftApCallback")
-                val proxy = Proxy.newProxyInstance(
-                    callbackClass.classLoader,
-                    arrayOf(callbackClass)
-                ) { _, method, args ->
-                    when (method.name) {
-                        "onStateChanged" -> {
-                            val state = args?.getOrNull(0) as? Int
-                            mainHandler.post {
-                                if (state == WIFI_AP_STATE_ENABLED) {
-                                    val wasEnabled = isHotspotEnabled
-                                    isHotspotEnabled = true
-                                    if (!wasEnabled || hotspotStartElapsedMs == 0L) {
-                                        hotspotStartElapsedMs = SystemClock.elapsedRealtime()
+            val callbackClass = Reflect.forName(
+                "wifi.softApCallback",
+                "android.net.wifi.WifiManager\$SoftApCallback"
+            )
+            if (callbackClass != null) {
+                try {
+                    val proxy = Proxy.newProxyInstance(
+                        callbackClass.classLoader,
+                        arrayOf(callbackClass)
+                    ) { _, method, args ->
+                        when (method.name) {
+                            "onStateChanged" -> {
+                                val state = args?.getOrNull(0) as? Int
+                                mainHandler.post {
+                                    if (state == WIFI_AP_STATE_ENABLED) {
+                                        val wasEnabled = isHotspotEnabled
+                                        isHotspotEnabled = true
+                                        if (!wasEnabled || hotspotStartElapsedMs == 0L) {
+                                            hotspotStartElapsedMs = SystemClock.elapsedRealtime()
+                                        }
+                                        syncHotspotActivity(isNewTurnOn = !wasEnabled)
+                                    } else if (state == WIFI_AP_STATE_DISABLED ||
+                                        state == WIFI_AP_STATE_DISABLING ||
+                                        state == WIFI_AP_STATE_FAILED
+                                    ) {
+                                        isHotspotEnabled = false
+                                        hotspotStartElapsedMs = 0L
+                                        hotspotClientCount = 0
+                                        LiveActivityManager.removeHardwareActivity(ID_HOTSPOT)
                                     }
-                                    syncHotspotActivity(isNewTurnOn = !wasEnabled)
-                                } else if (state == WIFI_AP_STATE_DISABLED ||
-                                    state == WIFI_AP_STATE_DISABLING ||
-                                    state == WIFI_AP_STATE_FAILED
-                                ) {
-                                    isHotspotEnabled = false
-                                    hotspotStartElapsedMs = 0L
-                                    hotspotClientCount = 0
-                                    LiveActivityManager.removeHardwareActivity(ID_HOTSPOT)
+                                }
+                            }
+                            "onConnectedClientsChanged" -> {
+                                val clients = args?.firstOrNull { it is Collection<*> } as? Collection<*>
+                                val count = clients?.size ?: 0
+                                mainHandler.post {
+                                    hotspotClientCount = count
+                                    if (isHotspotEnabled) {
+                                        syncHotspotActivity(isNewTurnOn = false)
+                                    }
                                 }
                             }
                         }
-                        "onConnectedClientsChanged" -> {
+                        null
+                    }
+                    val registerMethod = Reflect.method(
+                        "wifi.registerSoftApCallback",
+                        wm.javaClass,
+                        "registerSoftApCallback",
+                        java.util.concurrent.Executor::class.java,
+                        callbackClass
+                    )
+                    Reflect.invokeUnit(
+                        "wifi.registerSoftApCallback",
+                        registerMethod,
+                        wm,
+                        context.mainExecutor,
+                        proxy
+                    )
+                } catch (t: Throwable) {
+                    Reflect.warnOnce("wifi.softApCallback.proxy", "SoftApCallback unavailable: ${t.message}")
+                }
+            }
+        }
+
+        val tm = try {
+            context.getSystemService("tethering")
+        } catch (t: Throwable) {
+            Reflect.warnOnce("tethering.service", "TetheringManager service unavailable: ${t.message}")
+            null
+        }
+        if (tm != null) {
+            val cbClass = Reflect.forName(
+                "tethering.eventCallback",
+                "android.net.TetheringManager\$TetheringEventCallback"
+            )
+            if (cbClass != null) {
+                try {
+                    val proxy = Proxy.newProxyInstance(
+                        cbClass.classLoader,
+                        arrayOf(cbClass)
+                    ) { _, method, args ->
+                        if (method.name == "onClientsChanged") {
                             val clients = args?.firstOrNull { it is Collection<*> } as? Collection<*>
                             val count = clients?.size ?: 0
                             mainHandler.post {
@@ -882,46 +934,26 @@ object HardwareActivityController : PillPreferences.Listener {
                                 }
                             }
                         }
+                        null
                     }
-                    null
+                    val registerMethod = Reflect.method(
+                        "tethering.registerEventCallback",
+                        tm.javaClass,
+                        "registerTetheringEventCallback",
+                        java.util.concurrent.Executor::class.java,
+                        cbClass
+                    )
+                    Reflect.invokeUnit(
+                        "tethering.registerEventCallback",
+                        registerMethod,
+                        tm,
+                        context.mainExecutor,
+                        proxy
+                    )
+                } catch (t: Throwable) {
+                    Reflect.warnOnce("tethering.eventCallback.proxy", "TetheringEventCallback unavailable: ${t.message}")
                 }
-                wm.javaClass.getMethod(
-                    "registerSoftApCallback",
-                    java.util.concurrent.Executor::class.java,
-                    callbackClass
-                ).invoke(wm, context.mainExecutor, proxy)
-            } catch (t: Throwable) {
-                Log.w(ModuleMain.TAG, "SoftApCallback unavailable: ${t.message}")
             }
-        }
-
-        try {
-            val tm = context.getSystemService("tethering")
-            if (tm != null) {
-                val cbClass = Class.forName("android.net.TetheringManager\$TetheringEventCallback")
-                val proxy = Proxy.newProxyInstance(
-                    cbClass.classLoader,
-                    arrayOf(cbClass)
-                ) { _, method, args ->
-                    if (method.name == "onClientsChanged") {
-                        val clients = args?.firstOrNull { it is Collection<*> } as? Collection<*>
-                        val count = clients?.size ?: 0
-                        mainHandler.post {
-                            hotspotClientCount = count
-                            if (isHotspotEnabled) {
-                                syncHotspotActivity(isNewTurnOn = false)
-                            }
-                        }
-                    }
-                    null
-                }
-                tm.javaClass.getMethod(
-                    "registerTetheringEventCallback",
-                    java.util.concurrent.Executor::class.java,
-                    cbClass
-                ).invoke(tm, context.mainExecutor, proxy)
-            }
-        } catch (_: Throwable) {
         }
     }
 
@@ -963,28 +995,40 @@ object HardwareActivityController : PillPreferences.Listener {
     fun turnOffHotspot() {
         val ctx = appContext ?: return
         var stopped = false
-        try {
-            val tm = ctx.getSystemService("tethering")
-            if (tm != null) {
-                tm.javaClass.getMethod("stopTethering", Int::class.javaPrimitiveType).invoke(tm, 0)
-                stopped = true
-            }
-        } catch (_: Throwable) {
+        val tm = try {
+            ctx.getSystemService("tethering")
+        } catch (t: Throwable) {
+            Reflect.warnOnce("tethering.service.stop", "TetheringManager service unavailable: ${t.message}")
+            null
+        }
+        if (tm != null) {
+            val method = Reflect.method(
+                "tethering.stopTethering",
+                tm.javaClass,
+                "stopTethering",
+                java.lang.Integer.TYPE
+            )
+            stopped = Reflect.invokeUnit("tethering.stopTethering", method, tm, 0)
         }
 
         if (!stopped) {
-            try {
-                val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-                cm?.javaClass?.getMethod("stopTethering", Int::class.javaPrimitiveType)?.invoke(cm, 0)
-                stopped = true
-            } catch (_: Throwable) {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            if (cm != null) {
+                val method = Reflect.method(
+                    "connectivity.stopTethering",
+                    cm.javaClass,
+                    "stopTethering",
+                    java.lang.Integer.TYPE
+                )
+                stopped = Reflect.invokeUnit("connectivity.stopTethering", method, cm, 0)
             }
         }
 
         if (!stopped) {
-            try {
-                wifiManager?.javaClass?.getMethod("stopSoftAp")?.invoke(wifiManager)
-            } catch (_: Throwable) {
+            val wm = wifiManager
+            if (wm != null) {
+                val method = Reflect.method("wifi.stopSoftAp", wm.javaClass, "stopSoftAp")
+                Reflect.invokeUnit("wifi.stopSoftAp", method, wm)
             }
         }
     }

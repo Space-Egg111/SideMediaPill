@@ -1000,11 +1000,8 @@ class MainActivity : AppCompatActivity(), App.ServiceStateListener {
     }
 
     private fun isBtDeviceConnectedReflect(device: BluetoothDevice): Boolean {
-        return try {
-            BluetoothDevice::class.java.getMethod("isConnected").invoke(device) as? Boolean ?: false
-        } catch (_: Throwable) {
-            false
-        }
+        val method = Reflect.method("bluetooth.isConnected", BluetoothDevice::class.java, "isConnected")
+        return Reflect.invokeForResult("bluetooth.isConnected", method, device) as? Boolean ?: false
     }
 
     private fun updateIgnoredAppsSummary() {

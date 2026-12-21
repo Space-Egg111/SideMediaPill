@@ -14,6 +14,37 @@ object Reflect {
     private val warnedKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     /**
+     * Resolves a class by name using the default class loader, or null when missing
+     * (logged once per [key]).
+     */
+    fun forName(key: String, className: String): Class<*>? {
+        return try {
+            Class.forName(className)
+        } catch (t: Throwable) {
+            warnOnce(key, "reflect: class $className unavailable: ${t.message}")
+            null
+        }
+    }
+
+    /**
+     * Resolves a class by name using [classLoader] with explicit [initialize] flag, or null
+     * when missing (logged once per [key]).
+     */
+    fun forName(
+        key: String,
+        className: String,
+        initialize: Boolean,
+        classLoader: ClassLoader
+    ): Class<*>? {
+        return try {
+            Class.forName(className, initialize, classLoader)
+        } catch (t: Throwable) {
+            warnOnce(key, "reflect: class $className unavailable: ${t.message}")
+            null
+        }
+    }
+
+    /**
      * Resolves a method on [clazz], or null when missing (logged once per [key]).
      */
     fun method(key: String, clazz: Class<*>, name: String, vararg paramTypes: Class<*>): Method? {
@@ -54,7 +85,7 @@ object Reflect {
         }
     }
 
-    private fun warnOnce(key: String, message: String) {
+    fun warnOnce(key: String, message: String) {
         if (warnedKeys.add(key)) {
             Log.w(ModuleMain.TAG, message)
         }
