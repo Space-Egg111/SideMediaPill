@@ -19,8 +19,8 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Interactive custom seekbar supporting touch scrubbing and four animated visual styles:
- * `squiggly_wave`, `double_wave`, `equalizer_bars`, and `classic_pill`.
+ * Interactive custom seekbar supporting touch scrubbing and five animated visual styles:
+ * `squiggly_wave`, `double_wave`, `equalizer_bars`, `classic_pill`, and `comet_trail`.
  * Automatically flattens wave amplitude to 0 when playback pauses.
  */
 class WavySeekView(context: Context) : View(context) {
@@ -129,6 +129,17 @@ class WavySeekView(context: Context) : View(context) {
     private val secondaryPath = Path()
     private val areaPath = Path()
     private val rectBuffer = RectF()
+
+    // Cached shaders — rebuilt only when color or geometry changes, never per frame.
+    private var fillShader: LinearGradient? = null
+    private var fillShaderColor = 0
+    private var fillShaderTop = 0f
+    private var fillShaderBottom = 0f
+
+    private var cometShader: LinearGradient? = null
+    private var cometShaderColor = 0
+    private var cometShaderLeft = 0f
+    private var cometShaderRight = 0f
 
     private val frameRunnable = object : Runnable {
         override fun run() {
@@ -281,6 +292,8 @@ class WavySeekView(context: Context) : View(context) {
                 drawEqualizerBars(canvas, trackLeft, trackRight, activeX, centerY)
             PillPreferences.PROGRESS_CLASSIC_PILL ->
                 drawClassicPill(canvas, trackLeft, trackRight, activeX, centerY)
+            PillPreferences.PROGRESS_COMET_TRAIL ->
+                drawCometTrail(canvas, trackLeft, trackRight, activeX, centerY)
             else ->
                 drawSquigglyWave(canvas, trackLeft, trackRight, activeX, centerY)
         }
@@ -360,17 +373,8 @@ class WavySeekView(context: Context) : View(context) {
             areaPath.lineTo(trackLeft, bottomY)
             areaPath.close()
 
-            fillPaint.shader = LinearGradient(
-                0f,
-                centerY - primaryAmp,
-                0f,
-                bottomY,
-                ColorExtractor.withAlpha(accentColor, 95),
-                Color.TRANSPARENT,
-                Shader.TileMode.CLAMP
-            )
+            fillPaint.shader = ensureDoubleWaveFillShader(centerY, bottomY)
             canvas.drawPath(areaPath, fillPaint)
-            fillPaint.shader = null
 
             // Secondary phase-shifted wave
             buildSinePath(
@@ -489,6 +493,139 @@ class WavySeekView(context: Context) : View(context) {
         }
 
         drawGlowingPillThumb(canvas, activeX, centerY)
+    }
+
+    /**
+     * Comet trail: a faint guide wave spans the track while the played portion
+     * glows as a gradient tail that brightens toward a pulsing comet head.
+     */
+    private fun drawCometTrail(
+        canvas: Canvas,
+        trackLeft: Float,
+        trackRight: Float,
+        activeX: Float,
+        centerY: Float
+    ) {
+        val amp = dpF(3f) * amplitudeFactor
+        val wavelength = dpF(24f)
+
+        if (amp > 0.05f) {
+            buildSinePath(
+                path = wavePath,
+                startX = trackLeft,
+                endX = trackRight,
+                centerY = centerY,
+                amplitude = amp * 0.55f,
+                wavelength = wavelength,
+                phase = phaseRadians
+            )
+            glowPaint.color = ColorExtractor.withAlpha(accentColor, 34)
+            glowPaint.strokeWidth = dpF(4.5f)
+            canvas.drawPath(wavePath, glowPaint)
+            trackPaint.color = 0x30FFFFFF
+            trackPaint.strokeWidth = dpF(1.5f)
+            canvas.drawPath(wavePath, trackPaint)
+        } else {
+            trackPaint.color = 0x42FFFFFF
+            trackPaint.strokeWidth = dpF(2f)
+            canvas.drawLine(trackLeft, centerY, trackRight, centerY, trackPaint)
+        }
+
+        if (activeX > trackLeft + 1f) {
+            buildSinePath(
+                path = wavePath,
+                startX = trackLeft,
+                endX = activeX,
+                centerY = centerY,
+                amplitude = amp,
+                wavelength = wavelength,
+                phase = phaseRadians
+            )
+
+            // Soft glow underlay beneath the tail
+            glowPaint.color = ColorExtractor.withAlpha(accentColor, 55)
+            glowPaint.strokeWidth = dpF(5.5f)
+            canvas.drawPath(wavePath, glowPaint)
+
+            // Gradient tail that brightens toward the comet head
+            wavePaint.shader = ensureCometShader(trackLeft, activeX)
+            wavePaint.strokeWidth = dpF(2.8f)
+            canvas.drawPath(wavePath, wavePaint)
+            wavePaint.shader = null
+
+            // Glowing comet head with a subtle pulse while playing
+            val pulse = if (isPlaying) 1f + 0.14f * sin(eqTimeSec * 5.2f) else 1f
+            val headR = dpF(3.1f) * pulse
+            thumbPaint.color = ColorExtractor.withAlpha(accentColor, 70)
+            canvas.drawCircle(activeX, centerY, headR + dpF(2.6f), thumbPaint)
+            thumbPaint.color = Color.WHITE
+            canvas.drawCircle(activeX, centerY, headR * 0.55f, thumbPaint)
+        } else {
+            drawGlowingPillThumb(canvas, activeX, centerY)
+        }
+    }
+
+    /** Cached vertical fill gradient for [drawDoubleWave]; rebuilt only on color/geometry change. */
+    private fun ensureDoubleWaveFillShader(centerY: Float, bottomY: Float): LinearGradient {
+        val topY = centerY - dpF(4f)
+        val existing = fillShader
+        if (existing != null &&
+            fillShaderColor == accentColor &&
+            fillShaderTop == topY &&
+            fillShaderBottom == bottomY
+        ) {
+            return existing
+        }
+        val shader = LinearGradient(
+            0f,
+            topY,
+            0f,
+            bottomY,
+            ColorExtractor.withAlpha(accentColor, 95),
+            Color.TRANSPARENT,
+            Shader.TileMode.CLAMP
+        )
+        fillShader = shader
+        fillShaderColor = accentColor
+        fillShaderTop = topY
+        fillShaderBottom = bottomY
+        return shader
+    }
+
+    /**
+     * Cached horizontal tail gradient for [drawCometTrail]. Coordinates are
+     * quantized to 2px so the shader survives small progress movements without
+     * a visible color shift, rebuilding only on larger geometry or color changes.
+     */
+    private fun ensureCometShader(left: Float, right: Float): LinearGradient {
+        val quantLeft = (left / 2f).toInt() * 2f
+        val quantRight = (right / 2f).toInt() * 2f
+        val existing = cometShader
+        if (existing != null &&
+            cometShaderColor == accentColor &&
+            cometShaderLeft == quantLeft &&
+            cometShaderRight == quantRight
+        ) {
+            return existing
+        }
+        val shader = LinearGradient(
+            quantLeft,
+            0f,
+            quantRight,
+            0f,
+            intArrayOf(
+                Color.TRANSPARENT,
+                ColorExtractor.withAlpha(accentColor, 140),
+                accentColor
+            ),
+            floatArrayOf(0f, 0.6f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        cometShader = shader
+        cometShaderColor = accentColor
+        cometShaderLeft = quantLeft
+        cometShaderRight = quantRight
+        return shader
     }
 
     private fun drawGlowingPillThumb(canvas: Canvas, x: Float, centerY: Float) {

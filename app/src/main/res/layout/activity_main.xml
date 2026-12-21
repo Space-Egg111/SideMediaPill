@@ -1150,6 +1150,18 @@
                         app:chipBackgroundColor="@color/smp_chip_bg"
                         app:chipStrokeColor="@color/smp_chip_stroke"
                         app:chipStrokeWidth="1dp" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chip_progress_comet"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Comet Trail"
+                        android:textColor="@color/smp_chip_text"
+                        app:checkedIconTint="@color/smp_primary"
+                        app:chipBackgroundColor="@color/smp_chip_bg"
+                        app:chipStrokeColor="@color/smp_chip_stroke"
+                        app:chipStrokeWidth="1dp" />
                 </com.google.android.material.chip.ChipGroup>
 
                 <View

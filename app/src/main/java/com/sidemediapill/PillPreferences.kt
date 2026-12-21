@@ -85,6 +85,7 @@ object PillPreferences {
     const val PROGRESS_DOUBLE_WAVE = "double_wave"
     const val PROGRESS_EQUALIZER_BARS = "equalizer_bars"
     const val PROGRESS_CLASSIC_PILL = "classic_pill"
+    const val PROGRESS_COMET_TRAIL = "comet_trail"
 
     const val MIN_WIDTH_DP = 70
     const val MAX_WIDTH_DP = 180
@@ -216,7 +217,8 @@ object PillPreferences {
                 it == PROGRESS_SQUIGGLY_WAVE ||
                     it == PROGRESS_DOUBLE_WAVE ||
                     it == PROGRESS_EQUALIZER_BARS ||
-                    it == PROGRESS_CLASSIC_PILL
+                    it == PROGRESS_CLASSIC_PILL ||
+                    it == PROGRESS_COMET_TRAIL
             } ?: PROGRESS_SQUIGGLY_WAVE
 
         val autoExpandStyle = prefs.getString(KEY_AUTO_EXPAND_STYLE, AUTO_EXPAND_INLINE)

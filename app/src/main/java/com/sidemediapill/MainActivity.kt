@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -85,6 +86,25 @@ class MainActivity : AppCompatActivity(), App.ServiceStateListener {
         applySystemBarInsets()
         setupUiListeners()
         setControlsEnabled(false)
+        animateContentEntrance()
+    }
+
+    /** Staggered fade/slide-in of the settings sections on launch. */
+    private fun animateContentEntrance() {
+        val container = binding.mainContentContainer
+        val count = minOf(container.childCount, 12)
+        for (i in 0 until count) {
+            val child = container.getChildAt(i)
+            child.alpha = 0f
+            child.translationY = dp(10).toFloat()
+            child.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setStartDelay(28L * i)
+                .setDuration(340L)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+        }
     }
 
     private fun applySystemBarInsets() {
@@ -231,6 +251,7 @@ class MainActivity : AppCompatActivity(), App.ServiceStateListener {
                 PillPreferences.PROGRESS_DOUBLE_WAVE -> R.id.chip_progress_double
                 PillPreferences.PROGRESS_EQUALIZER_BARS -> R.id.chip_progress_equalizer
                 PillPreferences.PROGRESS_CLASSIC_PILL -> R.id.chip_progress_classic
+                PillPreferences.PROGRESS_COMET_TRAIL -> R.id.chip_progress_comet
                 else -> R.id.chip_progress_squiggly
             }
             binding.chipsProgressStyle.check(progressChipId)
@@ -422,6 +443,7 @@ class MainActivity : AppCompatActivity(), App.ServiceStateListener {
                 R.id.chip_progress_double -> PillPreferences.PROGRESS_DOUBLE_WAVE
                 R.id.chip_progress_equalizer -> PillPreferences.PROGRESS_EQUALIZER_BARS
                 R.id.chip_progress_classic -> PillPreferences.PROGRESS_CLASSIC_PILL
+                R.id.chip_progress_comet -> PillPreferences.PROGRESS_COMET_TRAIL
                 else -> PillPreferences.PROGRESS_SQUIGGLY_WAVE
             }
             editPrefs { putString(PillPreferences.KEY_PROGRESS_BAR_STYLE, style) }
@@ -735,6 +757,7 @@ class MainActivity : AppCompatActivity(), App.ServiceStateListener {
         binding.chipProgressDouble.isEnabled = enabled
         binding.chipProgressEqualizer.isEnabled = enabled
         binding.chipProgressClassic.isEnabled = enabled
+        binding.chipProgressComet.isEnabled = enabled
         binding.sliderWaveSpeed.isEnabled = enabled
         binding.sliderGlassBlur.isEnabled = enabled
         binding.sliderM3Tint.isEnabled = enabled

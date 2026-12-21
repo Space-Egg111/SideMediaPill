@@ -92,6 +92,11 @@ class StatusBarMediaPillController private constructor(
     private var fillAnimator: ValueAnimator? = null
     private var borderAnimator: ValueAnimator? = null
     private var eqAnimator: ValueAnimator? = null
+
+    private var entranceSpringX: SpringAnimation? = null
+    private var entranceSpringY: SpringAnimation? = null
+    private var artPulseSpringX: SpringAnimation? = null
+    private var artPulseSpringY: SpringAnimation? = null
     private var hasAppliedInitialColors = false
     private var loggedHierarchyOnce = false
 
@@ -153,6 +158,11 @@ class StatusBarMediaPillController private constructor(
                 unregisterKeyguardReceiver()
                 mainHandler.removeCallbacks(timerTickRunnable)
                 cancelColorAnimators()
+                cancelPillEntranceAnimation()
+                artPulseSpringX?.cancel()
+                artPulseSpringY?.cancel()
+                artPulseSpringX = null
+                artPulseSpringY = null
                 LiveActivityManager.removeListener(this@StatusBarMediaPillController)
                 PillPreferences.removeListener(this@StatusBarMediaPillController)
                 LyricsRepository.removeListener(this@StatusBarMediaPillController)
@@ -409,6 +419,7 @@ class StatusBarMediaPillController private constructor(
             if (pillView.visibility != View.GONE) {
                 beginStatusBarTransition()
                 pillView.visibility = View.GONE
+                resetPillEntranceAnimation()
             }
             if (isLocked) {
                 AutoExpandController.onExpandedCardClosed()
@@ -516,6 +527,7 @@ class StatusBarMediaPillController private constructor(
         }
         if (becomingVisible) {
             pillView.visibility = View.VISIBLE
+            playPillEntranceAnimation()
         }
 
         updatePillThemeColors(selected)
@@ -936,11 +948,68 @@ class StatusBarMediaPillController private constructor(
                         .translationY(0f)
                         .setDuration(150L)
                         .start()
+                    playArtPulse()
                 }
                 .start()
         } else {
             artView.setImageBitmap(newArt)
         }
+    }
+
+    /** Spring pop-in when the pill first becomes visible. */
+    private fun playPillEntranceAnimation() {
+        cancelPillEntranceAnimation()
+        pillView.animate().cancel()
+        pillView.scaleX = 0.88f
+        pillView.scaleY = 0.88f
+        pillView.alpha = 0f
+        entranceSpringX = SpringAnimation(pillView, DynamicAnimation.SCALE_X, 1f).apply {
+            spring.stiffness = 1500f
+            spring.dampingRatio = 0.78f
+        }
+        entranceSpringY = SpringAnimation(pillView, DynamicAnimation.SCALE_Y, 1f).apply {
+            spring.stiffness = 1500f
+            spring.dampingRatio = 0.78f
+        }
+        entranceSpringX?.start()
+        entranceSpringY?.start()
+        pillView.animate()
+            .alpha(1f)
+            .setDuration(200L)
+            .start()
+    }
+
+    private fun cancelPillEntranceAnimation() {
+        entranceSpringX?.cancel()
+        entranceSpringY?.cancel()
+        entranceSpringX = null
+        entranceSpringY = null
+    }
+
+    private fun resetPillEntranceAnimation() {
+        cancelPillEntranceAnimation()
+        pillView.animate().cancel()
+        pillView.scaleX = 1f
+        pillView.scaleY = 1f
+        pillView.alpha = 1f
+    }
+
+    /** Subtle artwork scale pop when the track or activity changes. */
+    private fun playArtPulse() {
+        artPulseSpringX?.cancel()
+        artPulseSpringY?.cancel()
+        artView.scaleX = 0.82f
+        artView.scaleY = 0.82f
+        artPulseSpringX = SpringAnimation(artView, DynamicAnimation.SCALE_X, 1f).apply {
+            spring.stiffness = 900f
+            spring.dampingRatio = 0.62f
+        }
+        artPulseSpringY = SpringAnimation(artView, DynamicAnimation.SCALE_Y, 1f).apply {
+            spring.stiffness = 900f
+            spring.dampingRatio = 0.62f
+        }
+        artPulseSpringX?.start()
+        artPulseSpringY?.start()
     }
 
     private fun beginStatusBarTransition(durationMs: Long = 220L) {
