@@ -84,7 +84,10 @@ internal class AmbientGlowView(context: Context) : View(context) {
             val dt = if (lastUptimeMs == 0L) 0.016f else ((now - lastUptimeMs).coerceIn(1L, 64L)) / 1000f
             lastUptimeMs = now
 
-            if (isPlaying && (mode == Mode.AMBIENT_PULSE || mode == Mode.AURORA_DRIFT)) {
+            if (AnimationPolicy.animationsEnabled &&
+                isPlaying &&
+                (mode == Mode.AMBIENT_PULSE || mode == Mode.AURORA_DRIFT)
+            ) {
                 pulseTimeSec = (pulseTimeSec + dt) % (2f * PI.toFloat() * 100f)
                 invalidate()
                 scheduleNext()
@@ -94,12 +97,18 @@ internal class AmbientGlowView(context: Context) : View(context) {
         }
     }
 
+    private val animationPolicyListener = { enabled: Boolean ->
+        if (enabled) ensureLoop()
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        AnimationPolicy.register(animationPolicyListener)
         ensureLoop()
     }
 
     override fun onDetachedFromWindow() {
+        AnimationPolicy.unregister(animationPolicyListener)
         removeCallbacks(frameRunnable)
         loopScheduled = false
         lastUptimeMs = 0L
@@ -108,7 +117,8 @@ internal class AmbientGlowView(context: Context) : View(context) {
 
     private fun ensureLoop() {
         if (!isAttachedToWindow) return
-        if (isPlaying &&
+        if (AnimationPolicy.animationsEnabled &&
+            isPlaying &&
             (mode == Mode.AMBIENT_PULSE || mode == Mode.AURORA_DRIFT) &&
             visibility == VISIBLE &&
             !loopScheduled

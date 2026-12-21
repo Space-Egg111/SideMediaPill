@@ -110,6 +110,10 @@ class FullTopBarController private constructor(
     private var progressColorAnimator: ValueAnimator? = null
     private var shimmerAnimator: ValueAnimator? = null
 
+    private val animationPolicyListener = { enabled: Boolean ->
+        if (enabled) syncShimmerState() else stopShimmer()
+    }
+
     private val keyguardReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
             renderState()
@@ -177,6 +181,7 @@ class FullTopBarController private constructor(
         overlayRoot.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {
                 registerReceivers()
+                AnimationPolicy.register(animationPolicyListener)
                 syncTelemetrySubscription()
                 LiveActivityManager.addListener(this@FullTopBarController, notifyImmediately = true)
                 PillPreferences.addListener(this@FullTopBarController, notifyImmediately = true)
@@ -187,6 +192,7 @@ class FullTopBarController private constructor(
             }
 
             override fun onViewDetachedFromWindow(v: View) {
+                AnimationPolicy.unregister(animationPolicyListener)
                 unregisterReceivers()
                 TopBarTelemetryMonitor.release(this@FullTopBarController)
                 stopTickers()
@@ -334,7 +340,7 @@ class FullTopBarController private constructor(
 
     private fun syncShimmerState() {
         val active = lastSelectedActivity
-        val shouldShimmer = isBarVisible && (
+        val shouldShimmer = AnimationPolicy.animationsEnabled && isBarVisible && (
             telemetry.isCharging ||
                 (active != null && (active.isPlaying || active.hasLiveTimer()))
             )

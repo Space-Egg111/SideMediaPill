@@ -80,7 +80,9 @@ internal class EqualizerBarView(
             }
             invalidate()
 
-            if (isPlaying || abs(target - activeLevel) > 0.005f) {
+            if (AnimationPolicy.animationsEnabled &&
+                (isPlaying || abs(target - activeLevel) > 0.005f)
+            ) {
                 scheduleNext()
             } else {
                 lastUptimeMs = 0L
@@ -88,13 +90,19 @@ internal class EqualizerBarView(
         }
     }
 
+    private val animationPolicyListener = { enabled: Boolean ->
+        if (enabled) ensureLoop()
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        AnimationPolicy.register(animationPolicyListener)
         activeLevel = if (isPlaying) 1f else 0f
         ensureLoop()
     }
 
     override fun onDetachedFromWindow() {
+        AnimationPolicy.unregister(animationPolicyListener)
         removeCallbacks(frameRunnable)
         loopScheduled = false
         lastUptimeMs = 0L
@@ -104,7 +112,10 @@ internal class EqualizerBarView(
     private fun ensureLoop() {
         if (!isAttachedToWindow) return
         val target = if (isPlaying) 1f else 0f
-        if ((isPlaying || abs(target - activeLevel) > 0.005f) && !loopScheduled) {
+        if (AnimationPolicy.animationsEnabled &&
+            (isPlaying || abs(target - activeLevel) > 0.005f) &&
+            !loopScheduled
+        ) {
             if (lastUptimeMs == 0L) {
                 lastUptimeMs = SystemClock.uptimeMillis()
             }

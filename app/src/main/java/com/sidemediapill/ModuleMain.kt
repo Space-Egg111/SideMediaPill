@@ -70,6 +70,7 @@ class ModuleMain : XposedModule() {
                     view.post {
                         try {
                             LiveActivityManager.init(view.context)
+                            AnimationPolicy.install(view.context)
                             syncInitialNotifications()
                             StatusBarMediaPillController.attachIfNeeded(view)
                             FullTopBarController.attachIfNeeded(view)

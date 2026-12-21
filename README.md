@@ -33,6 +33,7 @@ A modern `libxposed` (API 101/102) SystemUI module for Android 15–17 (AOSP / L
   - Interactive `WavySeekView` Styles: `squiggly_wave`, `double_wave`, `equalizer_bars`, `classic_pill`, `comet_trail` with configurable wave speed (`0.5x–2.0x`) and automatic amplitude flattening when paused.
 - **Volume Swipe & Audio Route Chip:** Right-half vertical drag adjusts `STREAM_MUSIC` volume with a floating `VolumeOverlayView`; tapping the audio output chip opens SystemUI's Media Output dialog.
 - **Synced Lyrics (`LyricsRepository`):** Fetches, parses, and caches time-synced LRC lyrics from [LRCLIB](https://lrclib.net/) for both the pill and the expanded card.
+- **Power-Aware Animations (`AnimationPolicy`):** Infinite ambient animations (card glow / aurora drift, equalizer bars, wave seekbar, top-bar shimmer, vinyl spin) pause while the device is in power-save mode or the battery is at or below 15% without charging, and resume automatically when conditions improve.
 
 ### 4. Unified Live Activities & Hardware Events (`LiveActivityManager` & `HardwareActivityController`)
 - **Notification-Backed Activities:** Prioritizes and absorbs ongoing **Calls** (`CallStyle` / `CATEGORY_CALL`), **Turn-by-Turn Navigation** (`CATEGORY_NAVIGATION`), **Android 16/17 Live Updates** (`Notification.ProgressStyle`), **Timers, Stopwatches & Alarms** (`Notification.MetricStyle` & chronometers), **Downloads**, and **Screen/Voice Recordings**, with per-app filtering (`ignored_packages`).

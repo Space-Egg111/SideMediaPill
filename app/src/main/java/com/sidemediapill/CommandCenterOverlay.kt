@@ -1075,7 +1075,10 @@ class CommandCenterOverlay(
             heroArtView?.setImageBitmap(bmp)
         }
 
-        if (media.isPlaying && settings.cardBackdropStyle == PillPreferences.BACKDROP_VINYL_ART) {
+        if (media.isPlaying &&
+            AnimationPolicy.animationsEnabled &&
+            settings.cardBackdropStyle == PillPreferences.BACKDROP_VINYL_ART
+        ) {
             val spin = heroArtSpin ?: heroArtView?.let { v ->
                 ObjectAnimator.ofFloat(v, View.ROTATION, 0f, 360f).apply {
                     duration = 28_000L

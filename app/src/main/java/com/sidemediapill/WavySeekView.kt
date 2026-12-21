@@ -175,7 +175,9 @@ class WavySeekView(context: Context) : View(context) {
 
             invalidate()
 
-            if (isPlaying || abs(targetAmplitude - amplitudeFactor) > 0.002f) {
+            if (AnimationPolicy.animationsEnabled &&
+                (isPlaying || abs(targetAmplitude - amplitudeFactor) > 0.002f)
+            ) {
                 scheduleNextFrame()
             } else {
                 lastFrameUptimeMs = 0L
@@ -183,13 +185,19 @@ class WavySeekView(context: Context) : View(context) {
         }
     }
 
+    private val animationPolicyListener = { enabled: Boolean ->
+        if (enabled) ensureAnimationLoop()
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        AnimationPolicy.register(animationPolicyListener)
         amplitudeFactor = if (isPlaying) 1f else 0f
         ensureAnimationLoop()
     }
 
     override fun onDetachedFromWindow() {
+        AnimationPolicy.unregister(animationPolicyListener)
         removeCallbacks(frameRunnable)
         animScheduled = false
         lastFrameUptimeMs = 0L
@@ -206,7 +214,10 @@ class WavySeekView(context: Context) : View(context) {
     private fun ensureAnimationLoop() {
         if (!isAttachedToWindow) return
         val target = if (isPlaying) 1f else 0f
-        if ((isPlaying || abs(target - amplitudeFactor) > 0.002f) && !animScheduled) {
+        if (AnimationPolicy.animationsEnabled &&
+            (isPlaying || abs(target - amplitudeFactor) > 0.002f) &&
+            !animScheduled
+        ) {
             if (lastFrameUptimeMs == 0L) {
                 lastFrameUptimeMs = SystemClock.uptimeMillis()
             }
