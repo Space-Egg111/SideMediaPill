@@ -47,6 +47,7 @@ import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.core.view.doOnAttach
+import androidx.core.view.isGone
 import androidx.dynamicanimation.animation.DynamicAnimation
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
@@ -348,7 +349,54 @@ class CommandCenterOverlay(
 
     private fun createIslandPanel(palette: Material3ThemeHelper.Material3Palette): FrameLayout {
         val cornerPx = dpF(30f)
-        val island = FrameLayout(context).apply {
+        val island = object : FrameLayout(context) {
+            /**
+             * The ambient glow and specular rim are MATCH_PARENT decorative
+             * overlays. A plain View measured under an AT_MOST spec reports the
+             * full spec size (View.getDefaultSize), so the default FrameLayout
+             * measurement inflates this WRAP_CONTENT island to the entire
+             * screen. Size the island from its content children only, then
+             * re-measure the overlays to the island's final bounds so they
+             * still fill it exactly.
+             */
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                var contentW = 0
+                var contentH = 0
+                val overlays = mutableListOf<View>()
+                for (i in 0 until childCount) {
+                    val child = getChildAt(i) ?: continue
+                    if (child.isGone) continue
+                    val lp = child.layoutParams as FrameLayout.LayoutParams
+                    measureChildWithMargins(child, widthMeasureSpec, 0, heightMeasureSpec, 0)
+                    if (lp.height == ViewGroup.LayoutParams.MATCH_PARENT) {
+                        overlays.add(child)
+                    } else {
+                        contentW = maxOf(contentW, child.measuredWidth + lp.leftMargin + lp.rightMargin)
+                        contentH = maxOf(contentH, child.measuredHeight + lp.topMargin + lp.bottomMargin)
+                    }
+                }
+                val w = resolveSize(contentW, widthMeasureSpec)
+                val h = resolveSize(contentH, heightMeasureSpec)
+                setMeasuredDimension(w, h)
+                for (child in overlays) {
+                    val lp = child.layoutParams as FrameLayout.LayoutParams
+                    val cw = if (lp.width == ViewGroup.LayoutParams.MATCH_PARENT) {
+                        maxOf(0, w - lp.leftMargin - lp.rightMargin)
+                    } else {
+                        child.measuredWidth
+                    }
+                    val ch = if (lp.height == ViewGroup.LayoutParams.MATCH_PARENT) {
+                        maxOf(0, h - lp.topMargin - lp.bottomMargin)
+                    } else {
+                        child.measuredHeight
+                    }
+                    child.measure(
+                        View.MeasureSpec.makeMeasureSpec(cw, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(ch, View.MeasureSpec.EXACTLY)
+                    )
+                }
+            }
+        }.apply {
             clipToOutline = true
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
