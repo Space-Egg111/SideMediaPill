@@ -10,20 +10,13 @@ import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.ColorFilter
-import android.graphics.LinearGradient
 import android.graphics.Outline
 import android.graphics.Paint
-import android.graphics.PixelFormat
-import android.graphics.RectF
-import android.graphics.Shader
 import android.graphics.Typeface
-import android.graphics.drawable.Drawable
 import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.text.TextUtils
 import android.transition.ChangeBounds
 import android.transition.TransitionManager
@@ -44,7 +37,6 @@ import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 /**
  * Injects and manages a rounded media/live-activity pill right after `clock` in SystemUI's
@@ -60,7 +52,7 @@ class StatusBarMediaPillController private constructor(
     private val pillBgDrawable: PillBackgroundDrawable,
     private val artView: ImageView,
     private val titleView: TextView,
-    private val equalizerView: MiniEqualizerView
+    private val equalizerView: EqualizerBarView
 ) : LiveActivityManager.Listener,
     PillPreferences.Listener,
     LyricsRepository.Listener,
@@ -1180,311 +1172,6 @@ class StatusBarMediaPillController private constructor(
         return bmp
     }
 
-    /**
-     * Rounded pill background supporting animated dynamic fill, a 1dp gradient border
-     * tinted with `vibrantAccent`, and a subtle stacked card rim when 2+ activities are active.
-     */
-    private class PillBackgroundDrawable(
-        private var cornerRadiusPx: Float,
-        private val strokeWidthPx: Float
-    ) : Drawable() {
-
-        private var fillColor: Int = 0xEA161820.toInt()
-        private var borderAccentColor: Int = ColorExtractor.DEFAULT_COLORS.vibrantAccent
-        private var stackFillColor: Int = ColorExtractor.withAlpha(0xFF101016.toInt(), 185)
-        private var stackCount: Int = 1
-        private var lastBoundsW = -1
-        private var lastBoundsH = -1
-        private var shaderDirty = true
-
-        private val rect = RectF()
-        private val stackRect = RectF()
-        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-        }
-        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = strokeWidthPx
-        }
-        private val stackFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-        }
-        private val stackStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = strokeWidthPx
-        }
-
-        fun setCornerRadius(radiusPx: Float) {
-            if (cornerRadiusPx == radiusPx) return
-            cornerRadiusPx = radiusPx
-            invalidateSelf()
-        }
-
-        fun setStackCount(count: Int) {
-            val normalized = count.coerceAtLeast(1)
-            if (stackCount == normalized) return
-            stackCount = normalized
-            shaderDirty = true
-            invalidateSelf()
-        }
-
-        fun setColors(
-            fill: Int,
-            borderAccent: Int,
-            stackFill: Int = ColorExtractor.withAlpha(0xFF101016.toInt(), 185)
-        ) {
-            var changed = false
-            if (fillColor != fill) {
-                fillColor = fill
-                changed = true
-            }
-            if (borderAccentColor != borderAccent) {
-                borderAccentColor = borderAccent
-                shaderDirty = true
-                changed = true
-            }
-            if (stackFillColor != stackFill) {
-                stackFillColor = stackFill
-                changed = true
-            }
-            if (changed) invalidateSelf()
-        }
-
-        override fun draw(canvas: Canvas) {
-            val b = bounds
-            if (b.isEmpty) return
-
-            val stackOffset = if (stackCount >= 2) strokeWidthPx * 3.2f else 0f
-            val frontRight = (b.right - stackOffset - strokeWidthPx * 0.5f).coerceAtLeast(b.left + 4f)
-
-            if (b.width() != lastBoundsW || b.height() != lastBoundsH || shaderDirty) {
-                lastBoundsW = b.width()
-                lastBoundsH = b.height()
-                shaderDirty = false
-                strokePaint.shader = LinearGradient(
-                    b.left.toFloat(),
-                    b.top.toFloat(),
-                    frontRight,
-                    b.bottom.toFloat(),
-                    intArrayOf(
-                        ColorExtractor.withAlpha(borderAccentColor, 185),
-                        ColorExtractor.withAlpha(borderAccentColor, 55),
-                        ColorExtractor.withAlpha(borderAccentColor, 145)
-                    ),
-                    floatArrayOf(0f, 0.52f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-            }
-
-            if (stackCount >= 2) {
-                val halfStroke = strokeWidthPx * 0.5f
-                val insetY = strokeWidthPx * 1.4f
-                stackRect.set(
-                    b.left + stackOffset * 1.2f,
-                    b.top + insetY,
-                    b.right - halfStroke,
-                    b.bottom - insetY
-                )
-                stackFillPaint.color = stackFillColor
-                stackStrokePaint.color = ColorExtractor.withAlpha(borderAccentColor, 115)
-                canvas.drawRoundRect(stackRect, cornerRadiusPx, cornerRadiusPx, stackFillPaint)
-                canvas.drawRoundRect(stackRect, cornerRadiusPx, cornerRadiusPx, stackStrokePaint)
-            }
-
-            val halfStroke = strokeWidthPx * 0.5f
-            rect.set(
-                b.left + halfStroke,
-                b.top + halfStroke,
-                frontRight,
-                b.bottom - halfStroke
-            )
-
-            fillPaint.color = fillColor
-            canvas.drawRoundRect(rect, cornerRadiusPx, cornerRadiusPx, fillPaint)
-            canvas.drawRoundRect(rect, cornerRadiusPx, cornerRadiusPx, strokePaint)
-        }
-
-        override fun setAlpha(alpha: Int) {
-            fillPaint.alpha = alpha
-            strokePaint.alpha = alpha
-            invalidateSelf()
-        }
-
-        override fun setColorFilter(colorFilter: ColorFilter?) {
-            fillPaint.colorFilter = colorFilter
-            strokePaint.colorFilter = colorFilter
-            invalidateSelf()
-        }
-
-        @Deprecated("Deprecated in Java")
-        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
-    }
-
-    /**
-     * Compact 3-bar equalizer indicator inside the status bar pill, tinted with `vibrantAccent`.
-     */
-    private class MiniEqualizerView(context: Context) : View(context) {
-
-        var accentColor: Int = ColorExtractor.DEFAULT_COLORS.vibrantAccent
-            set(value) {
-                if (field == value) return
-                field = value
-                invalidate()
-            }
-
-        var isPlaying: Boolean = false
-            set(value) {
-                if (field == value) return
-                field = value
-                ensureLoop()
-            }
-
-        var waveSpeed: Float = PillPreferences.DEFAULT_WAVE_SPEED
-            set(value) {
-                field = value.coerceIn(PillPreferences.MIN_WAVE_SPEED, PillPreferences.MAX_WAVE_SPEED)
-            }
-
-        private var activeLevel = 0f
-        private var timeSec = 0f
-        private var lastUptimeMs = 0L
-        private var loopScheduled = false
-
-        private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-        }
-        private val barRect = RectF()
-
-        private val frameRunnable = object : Runnable {
-            override fun run() {
-                loopScheduled = false
-                if (!isAttachedToWindow) return
-
-                val now = SystemClock.uptimeMillis()
-                val dtSec = if (lastUptimeMs == 0L) {
-                    0.016f
-                } else {
-                    ((now - lastUptimeMs).coerceIn(1L, 64L)) / 1000f
-                }
-                lastUptimeMs = now
-
-                val target = if (isPlaying) 1f else 0f
-                val diff = target - activeLevel
-                if (abs(diff) > 0.005f) {
-                    val step = dtSec / 0.25f
-                    activeLevel = if (diff > 0f) {
-                        (activeLevel + step).coerceAtMost(1f)
-                    } else {
-                        (activeLevel - step).coerceAtLeast(0f)
-                    }
-                } else {
-                    activeLevel = target
-                }
-
-                if (activeLevel > 0.005f) {
-                    timeSec += dtSec * waveSpeed * (0.4f + 0.6f * activeLevel)
-                }
-
-                invalidate()
-
-                if (isPlaying || abs(target - activeLevel) > 0.005f) {
-                    scheduleNext()
-                } else {
-                    lastUptimeMs = 0L
-                }
-            }
-        }
-
-        override fun onAttachedToWindow() {
-            super.onAttachedToWindow()
-            activeLevel = if (isPlaying) 1f else 0f
-            ensureLoop()
-        }
-
-        override fun onDetachedFromWindow() {
-            removeCallbacks(frameRunnable)
-            loopScheduled = false
-            lastUptimeMs = 0L
-            super.onDetachedFromWindow()
-        }
-
-        private fun ensureLoop() {
-            if (!isAttachedToWindow) return
-            val target = if (isPlaying) 1f else 0f
-            if ((isPlaying || abs(target - activeLevel) > 0.005f) && !loopScheduled) {
-                if (lastUptimeMs == 0L) {
-                    lastUptimeMs = SystemClock.uptimeMillis()
-                }
-                scheduleNext()
-            }
-        }
-
-        private fun scheduleNext() {
-            if (loopScheduled) return
-            loopScheduled = true
-            postOnAnimation(frameRunnable)
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val w = width.toFloat()
-            val h = height.toFloat()
-            if (w <= 0f || h <= 0f) return
-
-            val barCount = 3
-            val barW = dpF(2.2f)
-            val gap = ((w - barCount * barW) / (barCount - 1)).coerceAtLeast(dpF(1f))
-            val radius = barW / 2f
-            val minH = dpF(2.8f)
-            val maxH = (h - dpF(1f)).coerceAtLeast(minH + 1f)
-
-            val alpha = (165 + (90 * activeLevel).toInt()).coerceIn(0, 255)
-            barPaint.color = ColorExtractor.withAlpha(accentColor, alpha)
-
-            val phases = floatArrayOf(0f, 1.9f, 3.5f)
-            val freqs = floatArrayOf(5.8f, 7.2f, 4.9f)
-            val centerY = h / 2f
-
-            for (i in 0 until barCount) {
-                val left = i * (barW + gap)
-                val norm = (sin(timeSec * freqs[i] + phases[i]) + 1f) * 0.5f
-                val barH = minH + (maxH - minH) * norm * activeLevel
-                barRect.set(left, centerY - barH / 2f, left + barW, centerY + barH / 2f)
-                canvas.drawRoundRect(barRect, radius, radius, barPaint)
-            }
-        }
-
-        private fun dpF(value: Float): Float =
-            TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP,
-                value,
-                resources.displayMetrics
-            )
-    }
-
-    private class MaxWidthLinearLayout(context: Context) : LinearLayout(context) {
-        var maxWidthPx: Int = 0
-            set(value) {
-                if (field == value) return
-                field = value
-                requestLayout()
-            }
-
-        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            val cappedWidthSpec = if (maxWidthPx > 0) {
-                val mode = MeasureSpec.getMode(widthMeasureSpec)
-                val size = MeasureSpec.getSize(widthMeasureSpec)
-                if (mode == MeasureSpec.UNSPECIFIED) {
-                    MeasureSpec.makeMeasureSpec(maxWidthPx, MeasureSpec.AT_MOST)
-                } else {
-                    MeasureSpec.makeMeasureSpec(size.coerceAtMost(maxWidthPx), mode)
-                }
-            } else {
-                widthMeasureSpec
-            }
-            super.onMeasure(cappedWidthSpec, heightMeasureSpec)
-        }
-    }
-
     companion object {
         private const val PILL_TAG = "side_media_pill_view"
 
@@ -1595,7 +1282,12 @@ class StatusBarMediaPillController private constructor(
                 )
             )
 
-            val eqView = MiniEqualizerView(ctx)
+            val eqView = EqualizerBarView(
+                context = ctx,
+                minBarHeightDp = 2.8f,
+                baseAlpha = 165,
+                activeAlphaRange = 90
+            )
             pill.addView(
                 eqView,
                 LinearLayout.LayoutParams(

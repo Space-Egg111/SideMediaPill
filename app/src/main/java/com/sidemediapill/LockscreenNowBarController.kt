@@ -58,7 +58,7 @@ class LockscreenNowBarController private constructor(
     private val artView: ImageView,
     private val titleView: TextView,
     private val readoutView: TextView,
-    private val equalizerView: LockscreenEqualizerView,
+    private val equalizerView: EqualizerBarView,
     private val stackCountView: TextView,
     private val glassOverlay: View,
     private val frostedSheenDrawable: GradientDrawable,
@@ -1099,7 +1099,12 @@ class LockscreenNowBarController private constructor(
                 }
             )
 
-            val eqView = LockscreenEqualizerView(ctx).apply {
+            val eqView = EqualizerBarView(
+                context = ctx,
+                minBarHeightDp = 3f,
+                baseAlpha = 170,
+                activeAlphaRange = 85
+            ).apply {
                 visibility = View.GONE
             }
             contentRow.addView(
