@@ -10,8 +10,8 @@ android {
         applicationId = "com.sidemediapill"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
 
     val keystorePath = System.getenv("KEYSTORE_PATH")?.trim().orEmpty()

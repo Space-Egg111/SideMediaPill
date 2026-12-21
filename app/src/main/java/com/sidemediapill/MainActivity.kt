@@ -340,10 +340,12 @@ class MainActivity : AppCompatActivity(), App.ServiceStateListener {
 
     private fun setupUiListeners() {
         binding.btnRequestScope.setOnClickListener {
+            HapticHelper.contextClick(binding.btnRequestScope)
             mService?.requestScope(listOf(ModuleMain.SYSTEM_UI_PACKAGE), scopeCallback)
         }
 
         binding.btnRestartSystemui.setOnClickListener {
+            HapticHelper.contextClick(binding.btnRestartSystemui)
             restartSystemUi()
         }
 
@@ -413,6 +415,7 @@ class MainActivity : AppCompatActivity(), App.ServiceStateListener {
 
         binding.toggleSwipeAction.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (!isChecked || isBindingUi) return@addOnButtonCheckedListener
+            HapticHelper.toggle(binding.toggleSwipeAction, isChecked)
             val action = when (checkedId) {
                 R.id.btn_swipe_play_pause -> PillPreferences.SWIPE_PLAY_PAUSE
                 R.id.btn_swipe_disabled -> PillPreferences.SWIPE_DISABLED
@@ -429,11 +432,12 @@ class MainActivity : AppCompatActivity(), App.ServiceStateListener {
 
         binding.chipsBackdropStyle.setOnCheckedStateChangeListener { _, checkedIds ->
             if (isBindingUi || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
+            HapticHelper.contextClick(binding.chipsBackdropStyle)
             val style = when (checkedIds.first()) {
                 R.id.chip_backdrop_ambient_pulse -> PillPreferences.BACKDROP_AMBIENT_PULSE
                 R.id.chip_backdrop_vinyl_art -> PillPreferences.BACKDROP_VINYL_ART
                 R.id.chip_backdrop_solid_dark -> PillPreferences.BACKDROP_SOLID_DARK
-            R.id.chip_backdrop_aurora_drift -> PillPreferences.BACKDROP_AURORA_DRIFT
+                R.id.chip_backdrop_aurora_drift -> PillPreferences.BACKDROP_AURORA_DRIFT
                 else -> PillPreferences.BACKDROP_KEN_BURNS
             }
             editPrefs { putString(PillPreferences.KEY_CARD_BACKDROP_STYLE, style) }
@@ -441,6 +445,7 @@ class MainActivity : AppCompatActivity(), App.ServiceStateListener {
 
         binding.chipsProgressStyle.setOnCheckedStateChangeListener { _, checkedIds ->
             if (isBindingUi || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
+            HapticHelper.contextClick(binding.chipsProgressStyle)
             val style = when (checkedIds.first()) {
                 R.id.chip_progress_double -> PillPreferences.PROGRESS_DOUBLE_WAVE
                 R.id.chip_progress_equalizer -> PillPreferences.PROGRESS_EQUALIZER_BARS
