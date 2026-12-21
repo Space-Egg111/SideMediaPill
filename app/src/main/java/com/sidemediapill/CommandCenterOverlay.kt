@@ -43,7 +43,6 @@ import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
@@ -56,19 +55,19 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Animated bento-style Command Center panel Exclusive to Full Top-Bar Takeover mode.
+ * Compact (~218dp tall) Dynamic-Island-style Command Dock exclusive to Full Top-Bar Takeover mode.
  *
- * Distinct from Android's Quick Settings grid:
- * - Origin-anchored spring morph emerging cleanly from the top bar with frosted blur ramp-in.
- * - Choreographed staggered section entrance + breathing ambient glow synced to album art.
- * - Live Telemetry header (clock, date, battery %, charging wattage, temperature °C).
- * - Hero media deck (art, title/artist, glowing synced lyric, animated WavySeekView, spring
- *   transport controls, and audio output route chip).
- * - Live connectivity bento deck (Wi-Fi, Cellular 5G/LTE, Bluetooth, VPN) with tactile spring
- *   squeeze and real-time updates from [TopBarTelemetryMonitor].
- * - Analog-feel interactive Brightness & Media Volume pill sliders.
- * - Quick live control strip (Torch with live multi-level brightness slider, Hotspot, Ringer, DND).
- * - Dynamic active stack chips for concurrent live activities.
+ * Intentionally NOT a Quick Settings grid:
+ * - Slim top micro-chip ribbon: tappable glowing status pills (Wi-Fi, Data/5G, VPN, BT, Torch,
+ *   DND/Ring) + compact battery/wattage badge.
+ * - Swipeable fixed-height horizontal stage ([SnapCardPager]):
+ *   - Page 0: Now Playing hero (art, title, artist, glowing synced lyric, [WavySeekView],
+ *     compact transport controls, output route chip).
+ *   - Page 1: Studio-style Mixer & Live Telemetry (vertical Brightness & Volume capsule faders +
+ *     live Wi-Fi SSID, carrier/5G, Bluetooth battery, hotspot count, temp °C, and torch slider).
+ *   - Page 2+: Active non-media Live Activity cards rendered via [ActivityPageBinder].
+ * - Animated island morph reveal from the top bar, breathing [AmbientGlowView], specular rim,
+ *   spring squeeze feedback, and swipe-up grab handle dismiss.
  */
 class CommandCenterOverlay(
     private val context: Context,
@@ -86,31 +85,40 @@ class CommandCenterOverlay(
     private val notifManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
     private val btAdapter: BluetoothAdapter? =
         (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
-    private val glassBlur = GlassBlurEngine(context, windowManager, "Command center")
+    private val glassBlur = GlassBlurEngine(context, windowManager, "Island command dock")
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var rootContainer: FrameLayout? = null
-    private var panelContainer: FrameLayout? = null
+    private var islandContainer: FrameLayout? = null
     private var ambientGlowView: AmbientGlowView? = null
-    private var specularBorderDrawable: Material3ThemeHelper.SpecularGlassBorderDrawable? = null
+    private var pager: SnapCardPager? = null
+    private var pageIndicator: PageIndicatorView? = null
     private var backCallback: Any? = null
 
     private var settings: PillPreferences.Snapshot = PillPreferences.current
     private var telemetry: TopBarTelemetryMonitor.Snapshot = TopBarTelemetryMonitor.current
     private var activities: List<LiveActivityManager.LiveActivity> = emptyList()
     private var selectedMedia: LiveActivityManager.LiveActivity? = null
+    private val activityPageHolders = LinkedHashMap<String, ActivityPageHolder>()
+    private var lastPagerActivityIds: List<String> = emptyList()
+
     private var currentAccent: Int = ColorExtractor.DEFAULT_COLORS.vibrantAccent
     private var currentDominant: Int = ColorExtractor.DEFAULT_COLORS.dominantColor
     private var dismissed = false
     var isShowing: Boolean = false
         private set
 
-    // Header refs
-    private var headerClockTv: TextView? = null
-    private var headerDateTv: TextView? = null
-    private var headerBatteryTv: TextView? = null
+    // Top micro-chip ribbon refs
+    private var chipWifi: MicroChipRefs? = null
+    private var chipCell: MicroChipRefs? = null
+    private var chipVpn: MicroChipRefs? = null
+    private var chipBt: MicroChipRefs? = null
+    private var chipTorch: MicroChipRefs? = null
+    private var chipRinger: MicroChipRefs? = null
+    private var chipBatteryTv: TextView? = null
 
-    // Hero media refs
+    // Page 0: Media refs
+    private var mediaPage: View? = null
     private var heroArtView: ImageView? = null
     private var heroTitleTv: TextView? = null
     private var heroSubTv: TextView? = null
@@ -128,25 +136,16 @@ class CommandCenterOverlay(
     private var lastLyricText: String? = null
     private var isUserScrubbingSeek = false
 
-    // Connectivity bento refs
-    private var wifiCard: BentoCardRefs? = null
-    private var cellCard: BentoCardRefs? = null
-    private var btCard: BentoCardRefs? = null
-    private var vpnCard: BentoCardRefs? = null
+    // Page 1: Mixer & Telemetry refs
+    private var mixerPage: View? = null
+    private var brightnessFader: VerticalCapsuleFader? = null
+    private var volumeFader: VerticalCapsuleFader? = null
+    private var telemetryLineWifi: TextView? = null
+    private var telemetryLineCell: TextView? = null
+    private var telemetryLineBt: TextView? = null
+    private var telemetryLineTherm: TextView? = null
+    private var torchSlider: TorchBrightnessSlider? = null
 
-    // Sliders
-    private var brightnessSlider: PillSliderView? = null
-    private var volumeSlider: PillSliderView? = null
-
-    // Quick controls
-    private var torchPill: QuickPillRefs? = null
-    private var torchStrengthSlider: TorchBrightnessSlider? = null
-    private var hotspotPill: QuickPillRefs? = null
-    private var ringerPill: QuickPillRefs? = null
-    private var dndPill: QuickPillRefs? = null
-
-    // Active stack chips
-    private var stackSectionContainer: LinearLayout? = null
     private var activeScaleX: SpringAnimation? = null
     private var activeScaleY: SpringAnimation? = null
     private var activeTransY: SpringAnimation? = null
@@ -157,24 +156,13 @@ class CommandCenterOverlay(
         override fun run() {
             if (!isShowing) return
             updateHeroProgress()
-            updateHeaderTelemetry()
             mainHandler.postDelayed(this, 250L)
         }
     }
 
-    private data class BentoCardRefs(
-        val root: LinearLayout,
-        val bg: GradientDrawable,
-        val dot: View,
-        val titleTv: TextView,
-        val statusTv: TextView
-    )
-
-    private data class QuickPillRefs(
-        val root: LinearLayout,
-        val bg: GradientDrawable,
-        val iconTv: TextView,
-        val labelTv: TextView
+    private data class MicroChipRefs(
+        val tv: TextView,
+        val bg: GradientDrawable
     )
 
     fun show() {
@@ -185,30 +173,29 @@ class CommandCenterOverlay(
         glassBlur.refreshCrossWindowBlurEnabled()
         val palette = Material3ThemeHelper.getPalette(context)
         val root = createRootOverlay()
-        val panel = createCommandPanel(palette)
+        val island = createIslandPanel(palette)
 
-        val panelMarginH = dp(12)
         val statusBarH = resolveStatusBarHeightPx()
         val panelLp = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            topMargin = statusBarH + dp(8)
-            leftMargin = panelMarginH
-            rightMargin = panelMarginH
+            topMargin = statusBarH + dp(6)
+            leftMargin = dp(12)
+            rightMargin = dp(12)
         }
-        root.addView(panel, panelLp)
+        root.addView(island, panelLp)
 
         rootContainer = root
-        panelContainer = panel
+        islandContainer = island
 
-        // Initial pre-entrance state (anchored at the top bar)
-        panel.pivotY = 0f
-        panel.alpha = 0f
-        panel.scaleX = 0.92f
-        panel.scaleY = 0.80f
-        panel.translationY = -dp(24).toFloat()
+        // Morph out of the top bar center
+        island.pivotY = 0f
+        island.alpha = 0f
+        island.scaleX = 0.80f
+        island.scaleY = 0.56f
+        island.translationY = -dp(18).toFloat()
 
         val lp = createWindowParams()
         try {
@@ -217,18 +204,17 @@ class CommandCenterOverlay(
             Log.e(ModuleMain.TAG, "Failed to show CommandCenterOverlay: ${t.message}", t)
             isShowing = false
             rootContainer = null
-            panelContainer = null
+            islandContainer = null
             onDismissed()
             return
         }
 
         registerBackInvokedCallback(root)
-        panel.doOnAttach {
+        island.doOnAttach {
             val baseColor = computeGlassOverlayColor(palette, currentDominant)
-            val cornerPx = dpF(28f)
-            glassBlur.setup(panel, settings.glassBlurRadiusPx.coerceAtLeast(60), baseColor, cornerPx)
-            panel.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-                glassBlur.syncDrawableBounds(panel.width, panel.height)
+            glassBlur.setup(island, settings.glassBlurRadiusPx.coerceAtLeast(60), baseColor, dpF(30f))
+            island.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                glassBlur.syncDrawableBounds(island.width, island.height)
             }
             animateBlurIn(palette)
         }
@@ -239,11 +225,10 @@ class CommandCenterOverlay(
         LyricsRepository.addListener(this, notifyImmediately = true)
         mainHandler.post(progressTicker)
 
-        // Choreographed spring entrance
-        panel.animate().alpha(1f).setDuration(190L).start()
-        activeScaleX = springTo(panel, DynamicAnimation.SCALE_X, 1f, 380f, 0.72f)
-        activeScaleY = springTo(panel, DynamicAnimation.SCALE_Y, 1f, 340f, 0.70f)
-        activeTransY = springTo(panel, DynamicAnimation.TRANSLATION_Y, 0f, 360f, 0.74f)
+        island.animate().alpha(1f).setDuration(170L).start()
+        activeScaleX = springTo(island, DynamicAnimation.SCALE_X, 1f, 400f, 0.70f)
+        activeScaleY = springTo(island, DynamicAnimation.SCALE_Y, 1f, 360f, 0.68f)
+        activeTransY = springTo(island, DynamicAnimation.TRANSLATION_Y, 0f, 380f, 0.74f)
     }
 
     fun dismiss() {
@@ -257,18 +242,17 @@ class CommandCenterOverlay(
         activeScaleY?.cancel()
         activeTransY?.cancel()
 
-        val panel = panelContainer
-        val root = rootContainer
-        if (panel == null || root == null) {
+        val island = islandContainer
+        if (island == null || rootContainer == null) {
             finishDismiss()
             return
         }
-        panel.animate()
+        island.animate()
             .alpha(0f)
-            .scaleX(0.93f)
-            .scaleY(0.84f)
-            .translationY(-dp(22).toFloat())
-            .setDuration(180L)
+            .scaleX(0.84f)
+            .scaleY(0.62f)
+            .translationY(-dp(18).toFloat())
+            .setDuration(165L)
             .setInterpolator(DecelerateInterpolator())
             .withEndAction { finishDismiss() }
             .start()
@@ -292,7 +276,7 @@ class CommandCenterOverlay(
         glassBlur.clear()
         val root = rootContainer
         rootContainer = null
-        panelContainer = null
+        islandContainer = null
         if (root != null) {
             unregisterBackInvokedCallback(root)
             try {
@@ -305,15 +289,14 @@ class CommandCenterOverlay(
 
     private fun animateBlurIn(palette: Material3ThemeHelper.Material3Palette) {
         val target = settings.glassBlurRadiusPx.coerceAtLeast(60)
-        val panel = panelContainer ?: return
+        val island = islandContainer ?: return
         blurAnimator?.cancel()
         blurAnimator = ValueAnimator.ofInt(0, target).apply {
-            duration = 260L
+            duration = 230L
             interpolator = DecelerateInterpolator()
             addUpdateListener { anim ->
                 val r = anim.animatedValue as Int
-                val frost = computeGlassOverlayColor(palette, currentDominant)
-                glassBlur.update(panel, r, frost)
+                glassBlur.update(island, r, computeGlassOverlayColor(palette, currentDominant))
             }
             start()
         }
@@ -325,8 +308,8 @@ class CommandCenterOverlay(
     ): Int {
         val tinted = if (settings.dynamicColors) dominant else palette.neutral1_900
         return ColorExtractor.withAlpha(
-            ColorExtractor.blendOverDark(tinted, 0.24f, 0xFF0E1017.toInt()),
-            if (glassBlur.isBlurActive(settings.glassBlurRadiusPx)) 0x9E else 0xEA
+            ColorExtractor.blendOverDark(tinted, 0.28f, 0xFF0B0D14.toInt()),
+            if (glassBlur.isBlurActive(settings.glassBlurRadiusPx)) 0x9C else 0xEC
         )
     }
 
@@ -341,17 +324,17 @@ class CommandCenterOverlay(
                 return super.dispatchKeyEvent(event)
             }
         }.apply {
-            setBackgroundColor(0x38000000)
+            setBackgroundColor(0x28000000)
             setOnTouchListener { _, event ->
                 if (event.actionMasked == MotionEvent.ACTION_OUTSIDE || event.actionMasked == MotionEvent.ACTION_DOWN) {
-                    val panel = panelContainer
-                    if (panel != null) {
+                    val island = islandContainer
+                    if (island != null) {
                         val loc = IntArray(2)
-                        panel.getLocationOnScreen(loc)
+                        island.getLocationOnScreen(loc)
                         val inside = event.rawX >= loc[0] &&
-                            event.rawX <= loc[0] + panel.width &&
+                            event.rawX <= loc[0] + island.width &&
                             event.rawY >= loc[1] &&
-                            event.rawY <= loc[1] + panel.height
+                            event.rawY <= loc[1] + island.height
                         if (!inside) {
                             dismiss()
                             return@setOnTouchListener true
@@ -363,9 +346,9 @@ class CommandCenterOverlay(
         }
     }
 
-    private fun createCommandPanel(palette: Material3ThemeHelper.Material3Palette): FrameLayout {
-        val cornerPx = dpF(28f)
-        val panel = FrameLayout(context).apply {
+    private fun createIslandPanel(palette: Material3ThemeHelper.Material3Palette): FrameLayout {
+        val cornerPx = dpF(30f)
+        val island = FrameLayout(context).apply {
             clipToOutline = true
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
@@ -379,7 +362,6 @@ class CommandCenterOverlay(
             }
         }
 
-        // Living ambient glow layer behind content
         val glow = AmbientGlowView(context).apply {
             mode = AmbientGlowView.Mode.AMBIENT_PULSE
             dominantColor = currentDominant
@@ -387,126 +369,160 @@ class CommandCenterOverlay(
             isPlaying = true
         }
         ambientGlowView = glow
-        panel.addView(glow, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        island.addView(glow, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
-        // Specular glass edge highlight
-        val spec = Material3ThemeHelper.SpecularGlassBorderDrawable(cornerPx, dpF(1.2f), palette.accent1_100)
-        specularBorderDrawable = spec
-        val borderOverlay = View(context).apply { background = spec }
-        panel.addView(borderOverlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-
-        val maxHeight = (context.resources.displayMetrics.heightPixels * 0.78f).roundToInt()
-        val scroll = ScrollView(context).apply {
-            isVerticalScrollBarEnabled = false
-            overScrollMode = View.OVER_SCROLL_NEVER
+        val borderOverlay = View(context).apply {
+            background = Material3ThemeHelper.SpecularGlassBorderDrawable(cornerPx, dpF(1.1f), palette.accent1_100)
         }
-        val column = LinearLayout(context).apply {
+        island.addView(borderOverlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        val contentCol = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(12))
+            setPadding(dp(12), dp(10), dp(12), dp(6))
         }
 
-        val sections = ArrayList<View>(6)
-        buildHeaderSection().also { sections.add(it); column.addView(it) }
-        buildHeroSection(palette).also { sections.add(it); column.addView(it, verticalMarginLp(topDp = 12)) }
-        buildConnectivityDeck().also { sections.add(it); column.addView(it, verticalMarginLp(topDp = 10)) }
-        buildSlidersDeck().also { sections.add(it); column.addView(it, verticalMarginLp(topDp = 10)) }
-        buildQuickControlsDeck().also { sections.add(it); column.addView(it, verticalMarginLp(topDp = 10)) }
+        // 1. Slim interactive status micro-chip ribbon (NOT a QS grid)
+        val ribbon = buildMicroChipRibbon()
+        contentCol.addView(ribbon, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(26)))
 
-        val stackContainer = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
+        // 2. Compact horizontal swipeable stage (~144dp)
+        val stagePager = SnapCardPager(context, fixedHeightPx = dp(STAGE_HEIGHT_DP)).apply {
+            onPageSelectedListener = { idx ->
+                pageIndicator?.currentPage = idx
+                onUserInteraction?.invoke()
+            }
+            onScrollFractionListener = { offset ->
+                // Subtle parallax fade across active stage transitions
+                val frac = abs(offset - offset.roundToInt())
+                alpha = 1f - (frac * 0.22f)
+            }
         }
-        stackSectionContainer = stackContainer
-        column.addView(stackContainer, verticalMarginLp(topDp = 10))
-
-        // Bottom pill grab handle for smooth swipe-up dismiss
-        val handle = buildDragHandle(panel)
-        column.addView(handle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(22)).apply {
-            topMargin = dp(6)
+        val mPage = buildMediaStagePage(palette)
+        val xPage = buildMixerStagePage()
+        mediaPage = mPage
+        mixerPage = xPage
+        stagePager.addView(mPage)
+        stagePager.addView(xPage)
+        pager = stagePager
+        contentCol.addView(stagePager, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(STAGE_HEIGHT_DP)).apply {
+            topMargin = dp(8)
         })
 
-        // Choreographed staggered reveal
-        sections.forEachIndexed { idx, view ->
-            view.alpha = 0f
-            view.translationY = -dp(12).toFloat()
-            view.animate()
+        // 3. Bottom indicator dots + swipe-up handle
+        val footer = buildFooterRow(island)
+        contentCol.addView(footer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(18)).apply {
+            topMargin = dp(2)
+        })
+
+        // Subtle entrance slide for ribbon + stage
+        listOf(ribbon, stagePager).forEachIndexed { idx, v ->
+            v.alpha = 0f
+            v.translationY = -dp(8).toFloat()
+            v.animate()
                 .alpha(1f)
                 .translationY(0f)
-                .setStartDelay(idx * 38L)
-                .setDuration(260L)
-                .setInterpolator(DecelerateInterpolator(1.6f))
+                .setStartDelay(idx * 45L)
+                .setDuration(220L)
+                .setInterpolator(DecelerateInterpolator(1.5f))
                 .start()
         }
 
-        scroll.addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        panel.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            height = ViewGroup.LayoutParams.WRAP_CONTENT
-        })
-        panel.addOnLayoutChangeListener { v, _, t, _, b, _, _, _, _ ->
-            if (b - t > maxHeight && scroll.layoutParams.height != maxHeight) {
-                scroll.layoutParams = scroll.layoutParams.apply { height = maxHeight }
-                v.requestLayout()
-            }
-        }
-        return panel
+        island.addView(contentCol, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        return island
     }
 
-    private fun buildHeaderSection(): View {
+    private fun buildMicroChipRibbon(): View {
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val leftCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        val clock = TextView(context).apply {
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            fontFeatureSettings = "tnum"
-            includeFontPadding = false
-        }
-        val date = TextView(context).apply {
-            setTextColor(0xB3FFFFFF.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        }
-        leftCol.addView(clock)
-        leftCol.addView(date)
-        row.addView(leftCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
-        val battPill = TextView(context).apply {
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            fontFeatureSettings = "tnum"
-            setPadding(dp(11), dp(6), dp(11), dp(6))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dpF(16f)
-                setColor(0x28FFFFFF)
-                setStroke(dp(1), 0x2FFFFFFF)
+        val wifi = createMicroChip("Wi-Fi") { toggleWifi() }.also {
+            it.tv.setOnLongClickListener { openSettingsIntent(Intent(Settings.ACTION_WIFI_SETTINGS)); true }
+        }
+        val cell = createMicroChip("Cell") { openInternetPanel() }
+        val vpn = createMicroChip("VPN") { openSettingsIntent(Intent(Settings.ACTION_VPN_SETTINGS)) }
+        val bt = createMicroChip("BT") {
+            if (telemetry.bluetoothConnected) {
+                HardwareActivityController.openMediaOutputDialog(context)
+                dismiss()
+            } else {
+                toggleBluetooth()
             }
+        }.also {
+            it.tv.setOnLongClickListener { openSettingsIntent(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)); true }
         }
-        attachSpringPress(battPill) {
-            openSettingsIntent(Intent(Intent.ACTION_POWER_USAGE_SUMMARY))
+        val torch = createMicroChip("✦") {
+            HardwareActivityController.toggleTorch()
+            mainHandler.postDelayed({ syncRibbonAndMixer() }, 120L)
         }
-        row.addView(battPill)
+        val ringer = createMicroChip("♫") { cycleRingerMode() }.also {
+            it.tv.setOnLongClickListener { toggleDnd(); true }
+        }
 
-        headerClockTv = clock
-        headerDateTv = date
-        headerBatteryTv = battPill
-        return row
-    }
+        val chips = listOf(wifi, cell, vpn, bt, torch, ringer)
+        chips.forEachIndexed { idx, c ->
+            row.addView(c.tv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(24)).apply {
+                if (idx > 0) marginStart = dp(4.5f.roundToInt())
+            })
+        }
 
-    private fun buildHeroSection(palette: Material3ThemeHelper.Material3Palette): View {
-        val card = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(14), dp(14), dp(12))
+        val spacer = View(context)
+        row.addView(spacer, LinearLayout.LayoutParams(0, 1, 1f))
+
+        val batt = TextView(context).apply {
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            fontFeatureSettings = "tnum"
+            gravity = Gravity.CENTER
+            setPadding(dp(8), 0, dp(8), 0)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dpF(22f)
+                cornerRadius = dpF(12f)
                 setColor(0x22FFFFFF)
                 setStroke(dp(1), 0x26FFFFFF)
             }
+        }
+        attachSpringPress(batt) { openSettingsIntent(Intent(Intent.ACTION_POWER_USAGE_SUMMARY)) }
+        row.addView(batt, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(24)))
+
+        chipWifi = wifi
+        chipCell = cell
+        chipVpn = vpn
+        chipBt = bt
+        chipTorch = torch
+        chipRinger = ringer
+        chipBatteryTv = batt
+        return row
+    }
+
+    private fun createMicroChip(label: String, onClick: () -> Unit): MicroChipRefs {
+        val bg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dpF(12f)
+            setColor(0x1EFFFFFF)
+            setStroke(dp(1), 0x22FFFFFF)
+        }
+        val tv = TextView(context).apply {
+            text = label
+            setTextColor(0xCCFFFFFF.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            gravity = Gravity.CENTER
+            isSingleLine = true
+            setPadding(dp(7), 0, dp(7), 0)
+            background = bg
+        }
+        attachSpringPress(tv, onClick)
+        return MicroChipRefs(tv, bg)
+    }
+
+    private fun buildMediaStagePage(palette: Material3ThemeHelper.Material3Palette): View {
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(2), dp(4), dp(2))
         }
 
         val topRow = LinearLayout(context).apply {
@@ -519,11 +535,11 @@ class CommandCenterOverlay(
             clipToOutline = true
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
-                    outline.setRoundRect(0, 0, view.width, view.height, dpF(14f))
+                    outline.setRoundRect(0, 0, view.width, view.height, dpF(16f))
                 }
             }
         }
-        topRow.addView(art, LinearLayout.LayoutParams(dp(56), dp(56)))
+        topRow.addView(art, LinearLayout.LayoutParams(dp(64), dp(64)))
 
         val textCol = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -540,7 +556,7 @@ class CommandCenterOverlay(
             isSelected = true
         }
         val sub = TextView(context).apply {
-            setTextColor(0xBBFFFFFF.toInt())
+            setTextColor(0xB8FFFFFF.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             isSingleLine = true
             ellipsize = TextUtils.TruncateAt.END
@@ -558,48 +574,53 @@ class CommandCenterOverlay(
         textCol.addView(lyric)
         topRow.addView(textCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
-        // Output route chip
-        val outputChip = LinearLayout(context).apply {
+        // Compact audio route button on the right
+        val routeChip = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(9), dp(5), dp(9), dp(5))
+            setPadding(dp(8), dp(5), dp(8), dp(5))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dpF(14f)
-                setColor(0x2AFFFFFF)
+                setColor(0x26FFFFFF)
             }
         }
         val outIcon = OutputRouteIconDrawable(OutputRouteIconDrawable.RouteKind.PHONE, Color.WHITE)
-        val outIconView = ImageView(context).apply { setImageDrawable(outIcon) }
-        val outLabel = TextView(context).apply {
+        val outIv = ImageView(context).apply { setImageDrawable(outIcon) }
+        val outTv = TextView(context).apply {
             text = "Phone"
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             isSingleLine = true
-            maxWidth = dp(72)
+            maxWidth = dp(60)
             ellipsize = TextUtils.TruncateAt.END
             setPaddingRelative(dp(4), 0, 0, 0)
         }
-        outputChip.addView(outIconView, LinearLayout.LayoutParams(dp(13), dp(13)))
-        outputChip.addView(outLabel)
-        attachSpringPress(outputChip) {
+        routeChip.addView(outIv, LinearLayout.LayoutParams(dp(12), dp(12)))
+        routeChip.addView(outTv)
+        attachSpringPress(routeChip) {
             HardwareActivityController.openMediaOutputDialog(context)
             dismiss()
         }
-        topRow.addView(outputChip)
-        card.addView(topRow)
+        topRow.addView(routeChip)
+        topRow.setOnClickListener {
+            try {
+                selectedMedia?.contentIntent?.send()
+                dismiss()
+            } catch (_: Throwable) {
+            }
+        }
+        root.addView(topRow)
 
-        // Seek bar + times
-        val seekRow = LinearLayout(context).apply {
+        // Combined seek + compact transport row
+        val bottomRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val elapsedTv = TextView(context).apply {
-            text = "0:00"
-            setTextColor(0xB3FFFFFF.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-            fontFeatureSettings = "tnum"
+
+        val seekCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
         }
         val seek = WavySeekView(context).apply {
             accentColor = currentAccent
@@ -612,9 +633,7 @@ class CommandCenterOverlay(
                 }
 
                 override fun onProgressChanged(positionMs: Long, fromUser: Boolean) {
-                    if (fromUser) {
-                        heroElapsedTv?.text = formatTime(positionMs)
-                    }
+                    if (fromUser) heroElapsedTv?.text = formatTime(positionMs)
                 }
 
                 override fun onStopTrackingTouch(positionMs: Long) {
@@ -624,48 +643,49 @@ class CommandCenterOverlay(
                 }
             }
         }
-        val durTv = TextView(context).apply {
-            text = "--:--"
-            setTextColor(0xB3FFFFFF.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+        val timesRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        val elapsed = TextView(context).apply {
+            text = "0:00"
+            setTextColor(0xA6FFFFFF.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
             fontFeatureSettings = "tnum"
         }
-        seekRow.addView(elapsedTv)
-        seekRow.addView(seek, LinearLayout.LayoutParams(0, dp(26), 1f).apply {
-            marginStart = dp(8)
-            marginEnd = dp(8)
-        })
-        seekRow.addView(durTv)
-        card.addView(seekRow, verticalMarginLp(topDp = 10))
+        val dur = TextView(context).apply {
+            text = "--:--"
+            setTextColor(0xA6FFFFFF.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            fontFeatureSettings = "tnum"
+            gravity = Gravity.END
+        }
+        timesRow.addView(elapsed, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        timesRow.addView(dur, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        seekCol.addView(seek, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(24)))
+        seekCol.addView(timesRow)
+        bottomRow.addView(seekCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
-        // Transport controls row
         val controls = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
+            gravity = Gravity.CENTER_VERTICAL
+            setPaddingRelative(dp(10), 0, 0, 0)
         }
         val prevBtn = ImageView(context).apply {
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(10), dp(10), dp(10), dp(10))
+            setPadding(dp(8), dp(8), dp(8), dp(8))
             setImageDrawable(TransportIconDrawable(TransportIconDrawable.Kind.PREV, Color.WHITE))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(0x22FFFFFF)
-            }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x22FFFFFF) }
         }
         attachSpringPress(prevBtn) {
             MediaSessionStateHolder.activeController?.transportControls?.skipToPrevious()
-            onUserInteraction?.invoke()
         }
-
         val playBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dpF(20f)
+            cornerRadius = dpF(16f)
             setColor(currentAccent)
         }
         val playIcon = TransportIconDrawable(TransportIconDrawable.Kind.PLAY, palette.neutral1_900)
         val playBtn = ImageView(context).apply {
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(12), dp(12), dp(12), dp(12))
+            setPadding(dp(10), dp(10), dp(10), dp(10))
             background = playBg
             setImageDrawable(playIcon)
         }
@@ -674,274 +694,167 @@ class CommandCenterOverlay(
             val playing = ctrl.playbackState?.state == PlaybackState.STATE_PLAYING
             HapticHelper.toggle(playBtn, !playing)
             if (playing) ctrl.transportControls.pause() else ctrl.transportControls.play()
-            onUserInteraction?.invoke()
         }
-
         val nextBtn = ImageView(context).apply {
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(10), dp(10), dp(10), dp(10))
+            setPadding(dp(8), dp(8), dp(8), dp(8))
             setImageDrawable(TransportIconDrawable(TransportIconDrawable.Kind.NEXT, Color.WHITE))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(0x22FFFFFF)
-            }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x22FFFFFF) }
         }
         attachSpringPress(nextBtn) {
             MediaSessionStateHolder.activeController?.transportControls?.skipToNext()
-            onUserInteraction?.invoke()
         }
-
-        controls.addView(prevBtn, LinearLayout.LayoutParams(dp(42), dp(42)))
-        controls.addView(playBtn, LinearLayout.LayoutParams(dp(64), dp(42)).apply {
-            marginStart = dp(14)
-            marginEnd = dp(14)
+        controls.addView(prevBtn, LinearLayout.LayoutParams(dp(34), dp(34)))
+        controls.addView(playBtn, LinearLayout.LayoutParams(dp(44), dp(36)).apply {
+            marginStart = dp(6)
+            marginEnd = dp(6)
         })
-        controls.addView(nextBtn, LinearLayout.LayoutParams(dp(42), dp(42)))
-        card.addView(controls, verticalMarginLp(topDp = 8))
+        controls.addView(nextBtn, LinearLayout.LayoutParams(dp(34), dp(34)))
+        bottomRow.addView(controls)
 
-        // Tap artwork/text to open playing app
-        topRow.setOnClickListener {
-            try {
-                selectedMedia?.contentIntent?.send()
-                dismiss()
-            } catch (_: Throwable) {
-            }
-        }
+        root.addView(bottomRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(10)
+        })
 
         heroArtView = art
         heroTitleTv = title
         heroSubTv = sub
         heroLyricTv = lyric
         heroSeekView = seek
-        heroElapsedTv = elapsedTv
-        heroDurationTv = durTv
+        heroElapsedTv = elapsed
+        heroDurationTv = dur
         heroPlayBtn = playBtn
         heroPlayBg = playBg
         heroPlayIcon = playIcon
-        heroOutputTv = outLabel
+        heroOutputTv = outTv
         heroOutputIcon = outIcon
         heroControlsRow = controls
-        return card
+        return root
     }
 
-    private fun buildConnectivityDeck(): View {
-        val deck = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-
-        val row1 = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        val wifi = createBentoCard("Wi-Fi", "Off") { toggleWifi() }.also {
-            it.root.setOnLongClickListener {
-                openSettingsIntent(Intent(Settings.ACTION_WIFI_SETTINGS))
-                true
-            }
-        }
-        val cell = createBentoCard("Cellular", "No SIM") {
-            openInternetPanel()
-        }
-        row1.addView(wifi.root, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f))
-        row1.addView(cell.root, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-            marginStart = dp(8)
-        })
-
-        val row2 = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        val bt = createBentoCard("Bluetooth", "Off") {
-            val active = telemetry.bluetoothConnected
-            if (active) {
-                HardwareActivityController.openMediaOutputDialog(context)
-                dismiss()
-            } else {
-                toggleBluetooth()
-            }
-        }.also {
-            it.root.setOnLongClickListener {
-                openSettingsIntent(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-                true
-            }
-        }
-        val vpn = createBentoCard("VPN", "Off") {
-            openSettingsIntent(Intent(Settings.ACTION_VPN_SETTINGS))
-        }
-        row2.addView(bt.root, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f))
-        row2.addView(vpn.root, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-            marginStart = dp(8)
-        })
-
-        deck.addView(row1)
-        deck.addView(row2, verticalMarginLp(topDp = 8))
-
-        wifiCard = wifi
-        cellCard = cell
-        btCard = bt
-        vpnCard = vpn
-        return deck
-    }
-
-    private fun createBentoCard(title: String, initialStatus: String, onClick: () -> Unit): BentoCardRefs {
-        val bg = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dpF(18f)
-            setColor(0x20FFFFFF)
-            setStroke(dp(1), 0x26FFFFFF)
-        }
-        val root = LinearLayout(context).apply {
+    private fun buildMixerStagePage(): View {
+        val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(11), dp(12), dp(11))
-            background = bg
+            setPadding(dp(4), dp(4), dp(4), dp(4))
         }
-        val dot = View(context).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(0x66FFFFFF)
-            }
-        }
-        val col = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPaddingRelative(dp(10), 0, 0, 0)
-        }
-        val titleTv = TextView(context).apply {
-            text = title
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            isSingleLine = true
-        }
-        val statusTv = TextView(context).apply {
-            text = initialStatus
-            setTextColor(0xB3FFFFFF.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            isSingleLine = true
-            ellipsize = TextUtils.TruncateAt.END
-        }
-        col.addView(titleTv)
-        col.addView(statusTv)
-        root.addView(dot, LinearLayout.LayoutParams(dp(10), dp(10)))
-        root.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        attachSpringPress(root, onClick)
-        return BentoCardRefs(root, bg, dot, titleTv, statusTv)
-    }
 
-    private fun buildSlidersDeck(): View {
-        val deck = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-
-        val bSlider = PillSliderView(context, "☀", readBrightnessFraction()).apply {
-            fillColor = 0xFFFBBF24.toInt()
+        // Studio-style side-by-side vertical capsule faders (Brightness & Volume)
+        val bFader = VerticalCapsuleFader(context, "☀", readBrightnessFraction(), 0xFFFBBF24.toInt()).apply {
             onValueChanged = { frac ->
                 writeBrightnessFraction(frac)
                 onUserInteraction?.invoke()
             }
         }
-        val vSlider = PillSliderView(context, "♪", readVolumeFraction()).apply {
-            fillColor = currentAccent
+        val vFader = VerticalCapsuleFader(context, "♪", readVolumeFraction(), currentAccent).apply {
             onValueChanged = { frac ->
                 writeVolumeFraction(frac)
                 onUserInteraction?.invoke()
             }
         }
-
-        deck.addView(bSlider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)))
-        deck.addView(vSlider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)).apply {
-            topMargin = dp(8)
+        row.addView(bFader, LinearLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.MATCH_PARENT))
+        row.addView(vFader, LinearLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.MATCH_PARENT).apply {
+            marginStart = dp(10)
         })
 
-        brightnessSlider = bSlider
-        volumeSlider = vSlider
-        return deck
-    }
-
-    private fun buildQuickControlsDeck(): View {
-        val wrapper = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-
-        val torch = createQuickPill("✦", "Torch") {
-            HardwareActivityController.toggleTorch()
-            mainHandler.postDelayed({ syncQuickControls() }, 120L)
-        }
-        val hotspot = createQuickPill("◎", "Hotspot") {
-            if (HardwareActivityController.isHotspotActive()) {
-                HardwareActivityController.turnOffHotspot()
-                mainHandler.postDelayed({ syncQuickControls() }, 200L)
-            } else {
-                openSettingsIntent(Intent(Settings.ACTION_WIRELESS_SETTINGS))
+        // Live telemetry readout column (distinct HUD feel, NOT QS buttons)
+        val infoCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dpF(20f)
+                setColor(0x1EFFFFFF)
+                setStroke(dp(1), 0x22FFFFFF)
             }
         }
-        val ringer = createQuickPill("♫", "Ring") {
-            cycleRingerMode()
+        val lineWifi = createTelemetryLine("Wi-Fi · --").also {
+            attachSpringPress(it) { toggleWifi() }
         }
-        val dnd = createQuickPill("☾", "DND") {
-            toggleDnd()
+        val lineCell = createTelemetryLine("Cellular · --").also {
+            attachSpringPress(it) { openInternetPanel() }
         }
-
-        row.addView(torch.root, LinearLayout.LayoutParams(0, dp(46), 1f))
-        row.addView(hotspot.root, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginStart = dp(7) })
-        row.addView(ringer.root, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginStart = dp(7) })
-        row.addView(dnd.root, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginStart = dp(7) })
-        wrapper.addView(row)
-
-        val torchSlider = TorchBrightnessSlider(context).apply {
+        val lineBt = createTelemetryLine("Bluetooth · --").also {
+            attachSpringPress(it) {
+                HardwareActivityController.openMediaOutputDialog(context)
+                dismiss()
+            }
+        }
+        val lineTherm = createTelemetryLine("Battery · --").also {
+            attachSpringPress(it) { openSettingsIntent(Intent(Intent.ACTION_POWER_USAGE_SUMMARY)) }
+        }
+        val torchStr = TorchBrightnessSlider(context).apply {
             visibility = View.GONE
             onLevelChangedListener = { level ->
                 HardwareActivityController.setTorchStrength(level = level)
             }
         }
-        wrapper.addView(torchSlider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(28)).apply {
-            topMargin = dp(8)
+
+        infoCol.addView(lineWifi)
+        infoCol.addView(lineCell, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
+        infoCol.addView(lineBt, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
+        infoCol.addView(lineTherm, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
+        infoCol.addView(torchStr, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(22)).apply { topMargin = dp(4) })
+
+        row.addView(infoCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
+            marginStart = dp(12)
         })
 
-        torchPill = torch
-        torchStrengthSlider = torchSlider
-        hotspotPill = hotspot
-        ringerPill = ringer
-        dndPill = dnd
-        return wrapper
+        brightnessFader = bFader
+        volumeFader = vFader
+        telemetryLineWifi = lineWifi
+        telemetryLineCell = lineCell
+        telemetryLineBt = lineBt
+        telemetryLineTherm = lineTherm
+        torchSlider = torchStr
+        return row
     }
 
-    private fun createQuickPill(glyph: String, label: String, onClick: () -> Unit): QuickPillRefs {
-        val bg = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dpF(16f)
-            setColor(0x20FFFFFF)
-            setStroke(dp(1), 0x26FFFFFF)
-        }
-        val root = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            background = bg
-        }
-        val iconTv = TextView(context).apply {
-            text = glyph
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            includeFontPadding = false
-        }
-        val labelTv = TextView(context).apply {
-            text = label
-            setTextColor(0xD8FFFFFF.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            isSingleLine = true
-        }
-        root.addView(iconTv)
-        root.addView(labelTv)
-        attachSpringPress(root, onClick)
-        return QuickPillRefs(root, bg, iconTv, labelTv)
+    private fun createTelemetryLine(initial: String): TextView = TextView(context).apply {
+        text = initial
+        setTextColor(0xE6FFFFFF.toInt())
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        fontFeatureSettings = "tnum"
+        isSingleLine = true
+        ellipsize = TextUtils.TruncateAt.END
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun buildDragHandle(panel: View): View {
-        val container = FrameLayout(context)
-        val pill = View(context).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dpF(3f)
-                setColor(0x66FFFFFF)
+    private fun buildFooterRow(island: View): View {
+        val row = FrameLayout(context)
+        val dots = PageIndicatorView(context).apply {
+            pageCount = 2
+            currentPage = 0
+            activeColor = currentAccent
+            setOnClickListener {
+                val p = pager ?: return@setOnClickListener
+                if (p.childCount > 1) {
+                    val next = (p.currentPage + 1) % p.childCount
+                    p.setCurrentPage(next, smooth = true)
+                    currentPage = next
+                    HapticHelper.clockTick(this)
+                }
             }
         }
-        container.addView(pill, FrameLayout.LayoutParams(dp(44), dpF(4.5f).roundToInt(), Gravity.CENTER))
+        val handle = View(context).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dpF(2.5f)
+                setColor(0x55FFFFFF)
+            }
+        }
+        row.addView(dots, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(8), Gravity.START or Gravity.CENTER_VERTICAL).apply {
+            leftMargin = dp(8)
+        })
+        row.addView(handle, FrameLayout.LayoutParams(dp(42), dpF(4f).roundToInt(), Gravity.CENTER))
+        pageIndicator = dots
 
         var downY = 0f
         var tracker: VelocityTracker? = null
         val slop = ViewConfiguration.get(context).scaledTouchSlop
-        container.setOnTouchListener { _, ev ->
+        row.setOnTouchListener { _, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downY = ev.rawY
@@ -951,10 +864,9 @@ class CommandCenterOverlay(
                 }
                 MotionEvent.ACTION_MOVE -> {
                     tracker?.addMovement(ev)
-                    val dy = (ev.rawY - downY).coerceAtMost(dp(16).toFloat())
-                    panel.translationY = dy
-                    val fade = (1f - (-dy / dp(140).toFloat()).coerceIn(0f, 0.7f))
-                    panel.alpha = fade
+                    val dy = (ev.rawY - downY).coerceAtMost(dp(12).toFloat())
+                    island.translationY = dy
+                    island.alpha = (1f - (-dy / dp(110).toFloat()).coerceIn(0f, 0.7f))
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -964,20 +876,18 @@ class CommandCenterOverlay(
                     tracker?.recycle()
                     tracker = null
                     val dy = ev.rawY - downY
-                    if (dy < -dp(36) || vy < -500f) {
-                        dismiss()
-                    } else if (abs(dy) <= slop) {
+                    if (dy < -dp(30) || vy < -450f || abs(dy) <= slop) {
                         dismiss()
                     } else {
-                        springTo(panel, DynamicAnimation.TRANSLATION_Y, 0f, 380f, 0.72f)
-                        panel.animate().alpha(1f).setDuration(150L).start()
+                        springTo(island, DynamicAnimation.TRANSLATION_Y, 0f, 400f, 0.72f)
+                        island.animate().alpha(1f).setDuration(140L).start()
                     }
                     true
                 }
                 else -> false
             }
         }
-        return container
+        return row
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -985,15 +895,15 @@ class CommandCenterOverlay(
         view.setOnTouchListener { v, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(85L).start()
+                    v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(80L).start()
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     SpringAnimation(v, DynamicAnimation.SCALE_X, 1f).apply {
-                        spring.stiffness = 460f
+                        spring.stiffness = 480f
                         spring.dampingRatio = 0.56f
                     }.start()
                     SpringAnimation(v, DynamicAnimation.SCALE_Y, 1f).apply {
-                        spring.stiffness = 460f
+                        spring.stiffness = 480f
                         spring.dampingRatio = 0.56f
                     }.start()
                 }
@@ -1009,9 +919,7 @@ class CommandCenterOverlay(
 
     override fun onTelemetryChanged(snapshot: TopBarTelemetryMonitor.Snapshot) {
         telemetry = snapshot
-        updateHeaderTelemetry()
-        updateConnectivityCards()
-        syncQuickControls()
+        syncRibbonAndMixer()
     }
 
     override fun onPreferencesChanged(snapshot: PillPreferences.Snapshot) {
@@ -1028,8 +936,8 @@ class CommandCenterOverlay(
         this.activities = activities
         selectedMedia = activities.firstOrNull { it.type == LiveActivityManager.ActivityType.MEDIA }
         updateHeroSection()
-        rebuildActiveStackSection()
-        syncQuickControls()
+        syncExtraActivityPages()
+        syncRibbonAndMixer()
     }
 
     override fun onLyricsUpdated(
@@ -1040,12 +948,94 @@ class CommandCenterOverlay(
         updateHeroLyric()
     }
 
-    private fun updateHeaderTelemetry() {
+    private fun syncRibbonAndMixer() {
         val snap = telemetry
-        if (snap.timeText.isNotEmpty()) headerClockTv?.text = snap.timeText
-        if (snap.dateText.isNotEmpty()) headerDateTv?.text = snap.dateText
-        val battText = buildString {
-            if (snap.isCharging) append("⚡ ")
+        chipWifi?.let {
+            val active = snap.wifiConnected
+            applyMicroChip(it, active = active, accent = 0xFF38BDF8.toInt(), label = if (active) "Wi-Fi" else if (snap.wifiEnabled) "Wi-Fi" else "Off")
+        }
+        chipCell?.let {
+            val label = when {
+                snap.airplaneMode -> "✈"
+                snap.cellTypeLabel.isNotEmpty() -> snap.cellTypeLabel
+                snap.cellConnected -> "Data"
+                else -> "No SIM"
+            }
+            applyMicroChip(
+                it,
+                active = snap.cellConnected && !snap.airplaneMode,
+                accent = if (snap.airplaneMode) 0xFFFBBF24.toInt() else 0xFF34D399.toInt(),
+                label = label
+            )
+        }
+        chipVpn?.let {
+            it.tv.visibility = if (snap.vpnActive) View.VISIBLE else View.GONE
+            applyMicroChip(it, active = snap.vpnActive, accent = 0xFF22D3EE.toInt(), label = "VPN")
+        }
+        chipBt?.let {
+            val label = if (snap.bluetoothConnected && snap.bluetoothBatteryPct in 0..100) {
+                "BT ${snap.bluetoothBatteryPct}%"
+            } else {
+                "BT"
+            }
+            applyMicroChip(it, active = snap.bluetoothConnected, accent = 0xFF60A5FA.toInt(), label = label)
+        }
+        val torchOn = HardwareActivityController.isTorchOn()
+        chipTorch?.let { applyMicroChip(it, active = torchOn, accent = 0xFFFBBF24.toInt(), label = "✦") }
+        chipRinger?.let {
+            val (label, active, col) = when {
+                snap.dndActive -> Triple("☾", true, 0xFFC4B5FD.toInt())
+                snap.ringerState == TopBarTelemetryMonitor.RingerState.SILENT -> Triple("⊘", true, 0xFFF87171.toInt())
+                snap.ringerState == TopBarTelemetryMonitor.RingerState.VIBRATE -> Triple("〰", true, 0xFF60A5FA.toInt())
+                else -> Triple("♫", false, Color.WHITE)
+            }
+            applyMicroChip(it, active = active, accent = col, label = label)
+        }
+
+        chipBatteryTv?.let { tv ->
+            val battText = buildString {
+                if (snap.isCharging) append("⚡")
+                if (snap.batteryPercent >= 0) append("${snap.batteryPercent}%") else append("--%")
+                if (snap.isCharging && snap.chargingWatts >= 1f) {
+                    append(String.format(Locale.US, " %.0fW", snap.chargingWatts))
+                }
+            }
+            tv.text = battText
+            tv.setTextColor(
+                when {
+                    snap.isCharging -> 0xFF34D399.toInt()
+                    snap.batteryPercent in 0..20 -> 0xFFFBBF24.toInt()
+                    else -> Color.WHITE
+                }
+            )
+        }
+
+        // Page 1 live telemetry lines
+        telemetryLineWifi?.text = when {
+            snap.wifiConnected && snap.wifiSsid.isNotBlank() -> "Wi-Fi  ·  ${snap.wifiSsid}"
+            snap.wifiConnected -> "Wi-Fi  ·  Connected"
+            snap.wifiEnabled -> "Wi-Fi  ·  Disconnected"
+            else -> "Wi-Fi  ·  Off"
+        }
+        telemetryLineCell?.text = when {
+            snap.airplaneMode -> "Network  ·  Airplane Mode"
+            snap.cellConnected -> "Network  ·  " + listOfNotNull(
+                snap.carrierName.takeIf { it.isNotBlank() },
+                snap.cellTypeLabel.takeIf { it.isNotBlank() }
+            ).joinToString(" ").ifBlank { "Connected" }
+            else -> "Network  ·  No Signal"
+        }
+        val hotspotClients = HardwareActivityController.getHotspotClientCount()
+        telemetryLineBt?.text = when {
+            HardwareActivityController.isHotspotActive() -> "Hotspot  ·  $hotspotClients connected"
+            snap.bluetoothConnected && snap.bluetoothBatteryPct in 0..100 ->
+                "BT  ·  ${snap.bluetoothDeviceName} (${snap.bluetoothBatteryPct}%)"
+            snap.bluetoothConnected -> "BT  ·  ${snap.bluetoothDeviceName}"
+            snap.bluetoothEnabled -> "BT  ·  Ready"
+            else -> "BT  ·  Off"
+        }
+        telemetryLineTherm?.text = buildString {
+            append("Battery  ·  ")
             if (snap.batteryPercent >= 0) append("${snap.batteryPercent}%") else append("--%")
             if (snap.isCharging && snap.chargingWatts >= 1f) {
                 append(String.format(Locale.US, " · %.0fW", snap.chargingWatts))
@@ -1054,14 +1044,85 @@ class CommandCenterOverlay(
                 append(String.format(Locale.US, " · %.1f°C", snap.batteryTempC))
             }
         }
-        headerBatteryTv?.text = battText
-        headerBatteryTv?.setTextColor(
-            when {
-                snap.isCharging -> 0xFF34D399.toInt()
-                snap.batteryPercent in 0..20 -> 0xFFFBBF24.toInt()
-                else -> Color.WHITE
+        volumeFader?.fillColor = currentAccent
+
+        val maxTorch = HardwareActivityController.getTorchMaxStrength()
+        torchSlider?.let { slider ->
+            if (torchOn && maxTorch > 1) {
+                slider.visibility = View.VISIBLE
+                slider.maxLevel = maxTorch
+                if (!slider.isDragging) slider.level = HardwareActivityController.getTorchStrength()
+                slider.accentColor = 0xFFFBBF24.toInt()
+            } else {
+                slider.visibility = View.GONE
             }
-        )
+        }
+    }
+
+    private fun applyMicroChip(refs: MicroChipRefs, active: Boolean, accent: Int, label: String) {
+        refs.tv.text = label
+        refs.tv.setTextColor(if (active) accent else 0xB8FFFFFF.toInt())
+        refs.bg.setColor(if (active) ColorExtractor.withAlpha(accent, 48) else 0x1AFFFFFF)
+        refs.bg.setStroke(dp(1), if (active) ColorExtractor.withAlpha(accent, 145) else 0x20FFFFFF)
+    }
+
+    private fun syncExtraActivityPages() {
+        val stagePager = pager ?: return
+        val mPage = mediaPage ?: return
+        val xPage = mixerPage ?: return
+        val palette = Material3ThemeHelper.getPalette(context)
+        val extras = activities.filter { it.type != LiveActivityManager.ActivityType.MEDIA }
+        val ids = extras.map { it.id }
+
+        if (ids == lastPagerActivityIds) {
+            for (act in extras) {
+                activityPageHolders[act.id]?.let { holder ->
+                    ActivityPageBinder.bind(
+                        context = context,
+                        holder = holder,
+                        activity = act,
+                        palette = palette,
+                        dynamicColors = settings.dynamicColors,
+                        fallbackArtProvider = ::createFallbackArtBitmap,
+                        onDismiss = ::dismiss
+                    )
+                }
+            }
+            return
+        }
+        lastPagerActivityIds = ids
+
+        val valid = ids.toSet()
+        activityPageHolders.keys.filter { it !in valid }.forEach { activityPageHolders.remove(it) }
+
+        val prevPage = stagePager.currentPage
+        stagePager.removeAllViews()
+        stagePager.addView(mPage)
+        stagePager.addView(xPage)
+        for (act in extras) {
+            val holder = activityPageHolders[act.id] ?: ActivityPageBinder.createPage(
+                context = context,
+                activity = act,
+                palette = palette,
+                dynamicColors = settings.dynamicColors,
+                fallbackArtProvider = ::createFallbackArtBitmap,
+                onDismiss = ::dismiss
+            ).also { activityPageHolders[act.id] = it }
+            ActivityPageBinder.bind(
+                context = context,
+                holder = holder,
+                activity = act,
+                palette = palette,
+                dynamicColors = settings.dynamicColors,
+                fallbackArtProvider = ::createFallbackArtBitmap,
+                onDismiss = ::dismiss
+            )
+            stagePager.addView(holder.root)
+        }
+        val clamped = prevPage.coerceIn(0, stagePager.childCount - 1)
+        stagePager.setCurrentPage(clamped, smooth = false)
+        pageIndicator?.pageCount = stagePager.childCount
+        pageIndicator?.currentPage = clamped
     }
 
     private fun updateHeroSection() {
@@ -1073,17 +1134,18 @@ class CommandCenterOverlay(
 
         if (media == null) {
             heroTitleTv?.text = "Nothing Playing"
-            heroSubTv?.text = "Tap any audio app or connect Bluetooth"
+            heroSubTv?.text = "Swipe → for mixer & live telemetry"
             heroLyricTv?.visibility = View.GONE
             heroSeekView?.maxDurationMs = 0L
             heroElapsedTv?.text = "0:00"
             heroDurationTv?.text = "--:--"
             heroPlayIcon?.kind = TransportIconDrawable.Kind.PLAY
             heroPlayBtn?.invalidate()
-            heroControlsRow?.alpha = 0.55f
+            heroControlsRow?.alpha = 0.50f
             currentAccent = palette.accent1_200
             currentDominant = palette.neutral1_900
             ambientGlowView?.isPlaying = false
+            pageIndicator?.activeColor = currentAccent
             return
         }
 
@@ -1097,7 +1159,8 @@ class CommandCenterOverlay(
         ambientGlowView?.accentColor = accent
         ambientGlowView?.isPlaying = media.isPlaying
         heroSeekView?.accentColor = accent
-        volumeSlider?.fillColor = accent
+        pageIndicator?.activeColor = accent
+        volumeFader?.fillColor = accent
         heroPlayBg?.setColor(accent)
         heroPlayIcon?.tintColor = if (settings.dynamicColors) media.onAccentColor else palette.neutral1_900
         heroPlayIcon?.kind = if (media.isPlaying) TransportIconDrawable.Kind.PAUSE else TransportIconDrawable.Kind.PLAY
@@ -1111,14 +1174,14 @@ class CommandCenterOverlay(
         if (artKey != lastArtKey) {
             lastArtKey = artKey
             val bmp = if (media.mediaArt != null) {
-                Bitmap.createScaledBitmap(media.mediaArt, dp(112), dp(112), true)
+                Bitmap.createScaledBitmap(media.mediaArt, dp(128), dp(128), true)
             } else {
-                createFallbackArtBitmap(dp(112))
+                createFallbackArtBitmap(dp(128))
             }
             heroArtView?.setImageBitmap(bmp)
         }
 
-        if (media.isPlaying) {
+        if (media.isPlaying && settings.cardBackdropStyle == PillPreferences.BACKDROP_VINYL_ART) {
             val spin = heroArtSpin ?: heroArtView?.let { v ->
                 ObjectAnimator.ofFloat(v, View.ROTATION, 0f, 360f).apply {
                     duration = 28_000L
@@ -1127,15 +1190,13 @@ class CommandCenterOverlay(
                     heroArtSpin = this
                 }
             }
-            if (settings.cardBackdropStyle == PillPreferences.BACKDROP_VINYL_ART) {
-                if (spin != null && !spin.isStarted) spin.start()
-                else if (spin != null && spin.isPaused) spin.resume()
-            } else {
-                spin?.cancel()
-                heroArtView?.rotation = 0f
-            }
+            if (spin != null && !spin.isStarted) spin.start()
+            else if (spin != null && spin.isPaused) spin.resume()
         } else {
             heroArtSpin?.pause()
+            if (settings.cardBackdropStyle != PillPreferences.BACKDROP_VINYL_ART) {
+                heroArtView?.rotation = 0f
+            }
         }
 
         updateHeroLyric()
@@ -1164,7 +1225,7 @@ class CommandCenterOverlay(
                 tv.alpha = 0f
                 tv.translationY = dp(4).toFloat()
                 tv.text = line
-                tv.animate().alpha(1f).translationY(0f).setDuration(200L).start()
+                tv.animate().alpha(1f).translationY(0f).setDuration(190L).start()
             }
         } else {
             lastLyricText = null
@@ -1189,192 +1250,6 @@ class CommandCenterOverlay(
             heroDurationTv?.text = "--:--"
         }
         updateHeroLyric()
-    }
-
-    private fun updateConnectivityCards() {
-        val snap = telemetry
-        wifiCard?.let { c ->
-            val on = snap.wifiEnabled
-            val status = when {
-                snap.wifiConnected && snap.wifiSsid.isNotBlank() -> snap.wifiSsid
-                snap.wifiConnected -> "Connected"
-                on -> "Disconnected"
-                else -> "Off"
-            }
-            applyBentoState(c, active = on && snap.wifiConnected, dimActive = on, accent = 0xFF38BDF8.toInt(), status = status)
-        }
-        cellCard?.let { c ->
-            val status = when {
-                snap.airplaneMode -> "Airplane"
-                snap.cellConnected -> listOfNotNull(
-                    snap.carrierName.takeIf { it.isNotBlank() },
-                    snap.cellTypeLabel.takeIf { it.isNotBlank() }
-                ).joinToString(" · ").ifBlank { "Connected" }
-                else -> "No Signal"
-            }
-            applyBentoState(
-                c,
-                active = !snap.airplaneMode && snap.cellConnected,
-                dimActive = snap.airplaneMode,
-                accent = if (snap.airplaneMode) 0xFFFBBF24.toInt() else 0xFF34D399.toInt(),
-                status = status
-            )
-        }
-        btCard?.let { c ->
-            val status = when {
-                snap.bluetoothConnected && snap.bluetoothBatteryPct in 0..100 ->
-                    "${snap.bluetoothDeviceName} · ${snap.bluetoothBatteryPct}%"
-                snap.bluetoothConnected -> snap.bluetoothDeviceName
-                snap.bluetoothEnabled -> "On"
-                else -> "Off"
-            }
-            applyBentoState(
-                c,
-                active = snap.bluetoothConnected,
-                dimActive = snap.bluetoothEnabled,
-                accent = 0xFF60A5FA.toInt(),
-                status = status
-            )
-        }
-        vpnCard?.let { c ->
-            applyBentoState(
-                c,
-                active = snap.vpnActive,
-                dimActive = false,
-                accent = 0xFF22D3EE.toInt(),
-                status = if (snap.vpnActive) "Protected" else "Off"
-            )
-        }
-    }
-
-    private fun applyBentoState(
-        refs: BentoCardRefs,
-        active: Boolean,
-        dimActive: Boolean,
-        accent: Int,
-        status: String
-    ) {
-        refs.statusTv.text = status
-        val bgColor = when {
-            active -> ColorExtractor.withAlpha(accent, 48)
-            dimActive -> 0x26FFFFFF
-            else -> 0x18FFFFFF
-        }
-        val strokeColor = if (active) ColorExtractor.withAlpha(accent, 145) else 0x24FFFFFF
-        refs.bg.setColor(bgColor)
-        refs.bg.setStroke(dp(1), strokeColor)
-        (refs.dot.background as? GradientDrawable)?.setColor(
-            when {
-                active -> accent
-                dimActive -> 0xB3FFFFFF.toInt()
-                else -> 0x4DFFFFFF
-            }
-        )
-    }
-
-    private fun syncQuickControls() {
-        val snap = telemetry
-        val torchOn = HardwareActivityController.isTorchOn()
-        torchPill?.let { applyQuickPillState(it, torchOn, 0xFFFBBF24.toInt(), if (torchOn) "On" else "Torch") }
-        val maxTorch = HardwareActivityController.getTorchMaxStrength()
-        torchStrengthSlider?.let { slider ->
-            if (torchOn && maxTorch > 1) {
-                slider.visibility = View.VISIBLE
-                slider.maxLevel = maxTorch
-                if (!slider.isDragging) slider.level = HardwareActivityController.getTorchStrength()
-                slider.accentColor = 0xFFFBBF24.toInt()
-            } else {
-                slider.visibility = View.GONE
-            }
-        }
-
-        val hotspotOn = HardwareActivityController.isHotspotActive()
-        val clients = HardwareActivityController.getHotspotClientCount()
-        hotspotPill?.let {
-            applyQuickPillState(
-                it,
-                hotspotOn,
-                0xFF38BDF8.toInt(),
-                if (hotspotOn && clients > 0) "$clients dev" else if (hotspotOn) "On" else "Hotspot"
-            )
-        }
-
-        ringerPill?.let {
-            val (glyph, label, on, col) = when (snap.ringerState) {
-                TopBarTelemetryMonitor.RingerState.VIBRATE -> Quad("〰", "Vibrate", true, 0xFF60A5FA.toInt())
-                TopBarTelemetryMonitor.RingerState.SILENT -> Quad("⊘", "Silent", true, 0xFFF87171.toInt())
-                TopBarTelemetryMonitor.RingerState.NORMAL -> Quad("♫", "Ring", false, Color.WHITE)
-            }
-            it.iconTv.text = glyph
-            applyQuickPillState(it, on, col, label)
-        }
-
-        dndPill?.let {
-            applyQuickPillState(it, snap.dndActive, 0xFFC4B5FD.toInt(), if (snap.dndActive) "DND On" else "DND")
-        }
-    }
-
-    private data class Quad(val glyph: String, val label: String, val active: Boolean, val color: Int)
-
-    private fun applyQuickPillState(refs: QuickPillRefs, active: Boolean, accent: Int, label: String) {
-        refs.labelTv.text = label
-        refs.bg.setColor(if (active) ColorExtractor.withAlpha(accent, 58) else 0x1CFFFFFF)
-        refs.bg.setStroke(dp(1), if (active) ColorExtractor.withAlpha(accent, 160) else 0x24FFFFFF)
-        refs.iconTv.setTextColor(if (active) accent else Color.WHITE)
-    }
-
-    private fun rebuildActiveStackSection() {
-        val container = stackSectionContainer ?: return
-        val extras = activities.filter { it.type != LiveActivityManager.ActivityType.MEDIA }
-        container.removeAllViews()
-        if (extras.isEmpty()) {
-            container.visibility = View.GONE
-            return
-        }
-        container.visibility = View.VISIBLE
-        extras.take(3).forEachIndexed { idx, act ->
-            val chip = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(12), dp(8), dp(12), dp(8))
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dpF(16f)
-                    setColor(ColorExtractor.withAlpha(act.vibrantAccent, 38))
-                    setStroke(dp(1), ColorExtractor.withAlpha(act.vibrantAccent, 110))
-                }
-            }
-            val titleTv = TextView(context).apply {
-                text = act.title
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                isSingleLine = true
-                ellipsize = TextUtils.TruncateAt.END
-            }
-            val readout = act.formatCompactReadout().ifBlank { act.statusBadgeText.orEmpty() }
-            val readoutTv = TextView(context).apply {
-                text = readout
-                setTextColor(act.vibrantAccent)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                fontFeatureSettings = "tnum"
-                setPaddingRelative(dp(8), 0, 0, 0)
-            }
-            chip.addView(titleTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            chip.addView(readoutTv)
-            attachSpringPress(chip) {
-                LiveActivityManager.setSelectedActivityId(act.id)
-                try {
-                    act.contentIntent?.send()
-                    dismiss()
-                } catch (_: Throwable) {
-                }
-            }
-            container.addView(chip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                if (idx > 0) topMargin = dp(6)
-            })
-        }
     }
 
     private fun toggleWifi() {
@@ -1445,7 +1320,7 @@ class CommandCenterOverlay(
             context.startActivity(intent)
             dismiss()
         } catch (t: Throwable) {
-            Log.w(ModuleMain.TAG, "Command center intent failed (${intent.action}): ${t.message}")
+            Log.w(ModuleMain.TAG, "Island dock intent failed (${intent.action}): ${t.message}")
         }
     }
 
@@ -1567,12 +1442,6 @@ class CommandCenterOverlay(
         start()
     }
 
-    private fun verticalMarginLp(topDp: Int): LinearLayout.LayoutParams =
-        LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(topDp) }
-
     private fun formatTime(ms: Long): String {
         val totalSec = (ms / 1000L).coerceAtLeast(0L)
         return String.format(Locale.US, "%d:%02d", totalSec / 60L, totalSec % 60L)
@@ -1585,12 +1454,13 @@ class CommandCenterOverlay(
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, context.resources.displayMetrics)
 
     /**
-     * Thick pill-shaped interactive slider with live % readout and glowing fill bar.
+     * Studio-mixer style vertical capsule fader with bottom-anchored glowing fill and glyph.
      */
-    private class PillSliderView(
+    private class VerticalCapsuleFader(
         context: Context,
         private val glyph: String,
-        initialFraction: Float
+        initialFraction: Float,
+        initialColor: Int
     ) : View(context) {
 
         var fraction: Float = initialFraction.coerceIn(0f, 1f)
@@ -1601,7 +1471,7 @@ class CommandCenterOverlay(
                 invalidate()
             }
 
-        var fillColor: Int = ColorExtractor.DEFAULT_COLORS.vibrantAccent
+        var fillColor: Int = initialColor
             set(value) {
                 if (field == value) return
                 field = value
@@ -1612,7 +1482,7 @@ class CommandCenterOverlay(
 
         private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            color = 0x24FFFFFF
+            color = 0x22FFFFFF
         }
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1620,43 +1490,45 @@ class CommandCenterOverlay(
             color = 0x28FFFFFF
         }
         private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textAlign = Paint.Align.CENTER
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             fontFeatureSettings = "tnum"
         }
         private val rect = RectF()
-        private var lastHapticBucket = -1
+        private var lastBucket = -1
 
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(event: MotionEvent): Boolean {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     parent?.requestDisallowInterceptTouchEvent(true)
-                    updateFromX(event.x)
+                    updateFromY(event.y)
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    updateFromX(event.x)
+                    updateFromY(event.y)
                     return true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    lastHapticBucket = -1
+                    lastBucket = -1
                     return true
                 }
             }
             return super.onTouchEvent(event)
         }
 
-        private fun updateFromX(x: Float) {
-            val next = (x / width.coerceAtLeast(1)).coerceIn(0f, 1f)
+        private fun updateFromY(y: Float) {
+            val next = (1f - (y / height.coerceAtLeast(1).toFloat())).coerceIn(0f, 1f)
             fraction = next
             val bucket = when {
-                next <= 0.02f -> 0
-                next in 0.48f..0.52f -> 1
-                next >= 0.98f -> 2
+                next <= 0.03f -> 0
+                next in 0.47f..0.53f -> 1
+                next >= 0.97f -> 2
                 else -> -1
             }
-            if (bucket != -1 && bucket != lastHapticBucket) {
-                lastHapticBucket = bucket
+            if (bucket != -1 && bucket != lastBucket) {
+                lastBucket = bucket
                 HapticHelper.clockTick(this)
             }
             onValueChanged?.invoke(next)
@@ -1667,35 +1539,36 @@ class CommandCenterOverlay(
             val w = width.toFloat()
             val h = height.toFloat()
             if (w <= 0f || h <= 0f) return
-            val r = h * 0.5f
+            val r = w * 0.44f
 
             rect.set(0f, 0f, w, h)
             canvas.drawRoundRect(rect, r, r, trackPaint)
 
-            val fillW = (w * fraction).coerceAtLeast(h)
-            fillPaint.color = ColorExtractor.withAlpha(fillColor, 175)
-            rect.set(0f, 0f, fillW.coerceAtMost(w), h)
-            canvas.drawRoundRect(rect, r, r, fillPaint)
+            val fillH = (h * fraction).coerceAtLeast(if (fraction > 0f) w * 0.35f else 0f)
+            if (fillH > 0f) {
+                fillPaint.color = ColorExtractor.withAlpha(fillColor, 185)
+                rect.set(0f, (h - fillH).coerceAtLeast(0f), w, h)
+                canvas.drawRoundRect(rect, r, r, fillPaint)
+            }
 
             val stroke = dpF(1f)
             borderPaint.strokeWidth = stroke
             rect.set(stroke * 0.5f, stroke * 0.5f, w - stroke * 0.5f, h - stroke * 0.5f)
             canvas.drawRoundRect(rect, r, r, borderPaint)
 
-            textPaint.textSize = dpF(13.5f)
-            textPaint.textAlign = Paint.Align.LEFT
-            textPaint.color = Color.WHITE
-            val cy = h * 0.5f - (textPaint.descent() + textPaint.ascent()) * 0.5f
-            canvas.drawText(glyph, dpF(15f), cy, textPaint)
+            textPaint.textSize = dpF(12.5f)
+            canvas.drawText(glyph, w * 0.5f, h - dpF(11f), textPaint)
 
-            textPaint.textSize = dpF(11.5f)
-            textPaint.textAlign = Paint.Align.RIGHT
-            textPaint.color = 0xE6FFFFFF.toInt()
+            textPaint.textSize = dpF(9.5f)
             val pct = (fraction * 100f).roundToInt().coerceIn(0, 100)
-            canvas.drawText("$pct%", w - dpF(15f), cy, textPaint)
+            canvas.drawText("$pct", w * 0.5f, dpF(16f), textPaint)
         }
 
         private fun dpF(value: Float): Float =
             TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, resources.displayMetrics)
+    }
+
+    private companion object {
+        const val STAGE_HEIGHT_DP = 144
     }
 }
