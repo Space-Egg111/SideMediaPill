@@ -15,6 +15,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.media.session.PlaybackState
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
@@ -398,12 +399,7 @@ class LockscreenNowBarController private constructor(
     private fun renderCurrentState(animateBounds: Boolean = true) {
         mainHandler.removeCallbacks(timerTickRunnable)
         val selected = currentSelected
-        val shouldShow = settings.enabled &&
-            settings.lockscreenPillEnabled &&
-            isLockscreenVisible &&
-            selected != null
-
-        if (!shouldShow || selected == null) {
+        if (selected == null || !settings.enabled || !settings.lockscreenPillEnabled || !isLockscreenVisible) {
             setBoundsSyncPreDrawActive(false)
             TransitionManager.endTransitions(lockscreenHost)
             if (pillContainer.visibility != View.GONE) {
@@ -864,7 +860,12 @@ class LockscreenNowBarController private constructor(
                 addAction(Intent.ACTION_SCREEN_OFF)
             }
             try {
-                context.registerReceiver(keyguardStateReceiver, filter, Context.RECEIVER_EXPORTED)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    context.registerReceiver(keyguardStateReceiver, filter, Context.RECEIVER_EXPORTED)
+                } else {
+                    @Suppress("DEPRECATION")
+                    context.registerReceiver(keyguardStateReceiver, filter)
+                }
             } catch (_: Throwable) {
                 try {
                     context.registerReceiver(keyguardStateReceiver, filter)

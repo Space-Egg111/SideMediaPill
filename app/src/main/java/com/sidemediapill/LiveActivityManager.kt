@@ -562,7 +562,8 @@ object LiveActivityManager : MediaSessionStateHolder.Listener, PillPreferences.L
         }
 
         // 2. Turn-by-Turn Navigation
-        val isNavigation = category == Notification.CATEGORY_NAVIGATION ||
+        val isNavigation = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            category == Notification.CATEGORY_NAVIGATION) ||
             (isOngoing && pkg in NAVIGATION_PACKAGES && hasNavigationContent(notif, extras))
         if (isNavigation) {
             return if (prefs.categoryNavigation) parseNavigationActivity(sbn, notif, extras) else null
@@ -589,7 +590,7 @@ object LiveActivityManager : MediaSessionStateHolder.Listener, PillPreferences.L
             extras.containsKey("android.metrics")
         val isClockOrTimer = showChronometer ||
             isMetricStyle ||
-            category == Notification.CATEGORY_STOPWATCH ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && category == Notification.CATEGORY_STOPWATCH) ||
             isUpcomingAlarm ||
             isClockPackage(pkg)
 
@@ -624,28 +625,48 @@ object LiveActivityManager : MediaSessionStateHolder.Listener, PillPreferences.L
         val pkgCtx = createPackageContextSafe(ctx, sbn.packageName)
         val appLabel = resolveAppLabel(ctx, sbn.packageName)
 
-        val callerPerson = getParcelableCompat(extras, Notification.EXTRA_CALL_PERSON, Person::class.java)
-        val callerName = callerPerson?.name?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        val callerPerson = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            getParcelableCompat(extras, Notification.EXTRA_CALL_PERSON, Person::class.java)
+        } else {
+            null
+        }
+        val callerName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            callerPerson?.name?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
             ?: extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
             ?: appLabel
 
-        val isVideo = extras.getBoolean(Notification.EXTRA_CALL_IS_VIDEO, false)
-        val callType = extras.getInt(Notification.EXTRA_CALL_TYPE, -1)
-        val verificationText = extras.getCharSequence(Notification.EXTRA_VERIFICATION_TEXT)?.toString()?.trim()
+        val isVideo = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            extras.getBoolean(Notification.EXTRA_CALL_IS_VIDEO, false)
+        val callType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            extras.getInt(Notification.EXTRA_CALL_TYPE, -1)
+        } else {
+            -1
+        }
+        val verificationText = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            extras.getCharSequence(Notification.EXTRA_VERIFICATION_TEXT)?.toString()?.trim()
+        } else {
+            null
+        }
         val extraText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()
+
+        val isIncoming = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            callType == Notification.CallStyle.CALL_TYPE_INCOMING
+        val isScreening = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            callType == Notification.CallStyle.CALL_TYPE_SCREENING
 
         val subtitle = when {
             !verificationText.isNullOrBlank() -> verificationText
             !extraText.isNullOrBlank() && extraText != callerName -> extraText
-            callType == Notification.CallStyle.CALL_TYPE_INCOMING ->
-                if (isVideo) "Incoming video call" else "Incoming call"
-            callType == Notification.CallStyle.CALL_TYPE_SCREENING -> "Screening call"
+            isIncoming -> if (isVideo) "Incoming video call" else "Incoming call"
+            isScreening -> "Screening call"
             isVideo -> "$appLabel · Video call"
             else -> "$appLabel · Ongoing call"
         }
 
         val showChronometer = extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false)
-        val isIncoming = callType == Notification.CallStyle.CALL_TYPE_INCOMING
         var baseElapsed = 0L
         if (!isIncoming && (showChronometer || notif.`when` > 0L)) {
             val whenMs = notif.`when`
@@ -655,7 +676,11 @@ object LiveActivityManager : MediaSessionStateHolder.Listener, PillPreferences.L
         }
 
         val actions = parseCallActions(notif, extras)
-        val avatarIcon = callerPerson?.icon
+        val avatarIcon = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            callerPerson?.icon
+        } else {
+            null
+        }
         val iconBitmap = loadIconWithPriority(ctx, pkgCtx, sbn, avatarIcon)
         val colors = resolveActivityColors(notif, iconBitmap, sbn.packageName)
 
@@ -694,15 +719,17 @@ object LiveActivityManager : MediaSessionStateHolder.Listener, PillPreferences.L
             }
         }
 
-        val fallbackSlots = listOf(
-            "Answer" to getParcelableCompat(extras, Notification.EXTRA_ANSWER_INTENT, PendingIntent::class.java),
-            "Decline" to getParcelableCompat(extras, Notification.EXTRA_DECLINE_INTENT, PendingIntent::class.java),
-            "Hang Up" to getParcelableCompat(extras, Notification.EXTRA_HANG_UP_INTENT, PendingIntent::class.java)
-        )
-        for ((label, pi) in fallbackSlots) {
-            if (result.size >= 3) break
-            if (pi != null && seenIntents.add(pi)) {
-                result.add(ActionItem(label, pi))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val fallbackSlots = listOf(
+                "Answer" to getParcelableCompat(extras, Notification.EXTRA_ANSWER_INTENT, PendingIntent::class.java),
+                "Decline" to getParcelableCompat(extras, Notification.EXTRA_DECLINE_INTENT, PendingIntent::class.java),
+                "Hang Up" to getParcelableCompat(extras, Notification.EXTRA_HANG_UP_INTENT, PendingIntent::class.java)
+            )
+            for ((label, pi) in fallbackSlots) {
+                if (result.size >= 3) break
+                if (pi != null && seenIntents.add(pi)) {
+                    result.add(ActionItem(label, pi))
+                }
             }
         }
         return result.take(3)

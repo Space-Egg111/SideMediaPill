@@ -20,6 +20,7 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.media.session.PlaybackState
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -181,7 +182,12 @@ class StatusBarMediaPillController private constructor(
             addAction(Intent.ACTION_SCREEN_OFF)
         }
         try {
-            context.registerReceiver(keyguardReceiver, filter, Context.RECEIVER_EXPORTED)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.registerReceiver(keyguardReceiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                context.registerReceiver(keyguardReceiver, filter)
+            }
         } catch (_: Throwable) {
             try {
                 context.registerReceiver(keyguardReceiver, filter)

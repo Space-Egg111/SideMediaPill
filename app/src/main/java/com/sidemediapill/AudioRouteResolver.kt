@@ -56,18 +56,10 @@ internal object AudioRouteResolver {
                 val route = mr?.getSelectedRoute(MediaRouter.ROUTE_TYPE_LIVE_AUDIO)
                 val routeName = route?.getName(context)?.toString()?.trim()
                 if (route != null && !routeName.isNullOrBlank()) {
-                    val deviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                        route.deviceType
-                    } else {
-                        0
-                    }
-                    when (deviceType) {
-                        MediaRouter.RouteInfo.DEVICE_TYPE_BLUETOOTH -> {
-                            return OutputRouteIconDrawable.RouteKind.BLUETOOTH to routeName
-                        }
-                        MediaRouter.RouteInfo.DEVICE_TYPE_SPEAKER -> {
-                            // Check if USB or wired output is active even if router says speaker
-                        }
+                    val deviceType = route.deviceType
+                    // Only return immediately for Bluetooth; for speaker/other types fall through to AudioDeviceInfo scan.
+                    if (deviceType == MediaRouter.RouteInfo.DEVICE_TYPE_BLUETOOTH) {
+                        return OutputRouteIconDrawable.RouteKind.BLUETOOTH to routeName
                     }
                 }
             } catch (_: Throwable) {
@@ -99,11 +91,12 @@ internal object AudioRouteResolver {
     private fun isBluetoothAudioType(type: Int): Boolean {
         return type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
             type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-            type == AudioDeviceInfo.TYPE_HEARING_AID ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && type == AudioDeviceInfo.TYPE_HEARING_AID) ||
             (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 (type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
-                    type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
-                    type == AudioDeviceInfo.TYPE_BLE_BROADCAST))
+                    type == AudioDeviceInfo.TYPE_BLE_SPEAKER)) ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                type == AudioDeviceInfo.TYPE_BLE_BROADCAST)
     }
 
     private fun isUsbAudioType(type: Int): Boolean {

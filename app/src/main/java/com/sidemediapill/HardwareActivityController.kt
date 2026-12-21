@@ -28,6 +28,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import androidx.core.content.ContextCompat
 import java.lang.reflect.Proxy
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -898,7 +899,7 @@ object HardwareActivityController : PillPreferences.Listener {
                         "wifi.registerSoftApCallback",
                         registerMethod,
                         wm,
-                        context.mainExecutor,
+                        ContextCompat.getMainExecutor(context),
                         proxy
                     )
                 } catch (t: Throwable) {
@@ -947,7 +948,7 @@ object HardwareActivityController : PillPreferences.Listener {
                         "tethering.registerEventCallback",
                         registerMethod,
                         tm,
-                        context.mainExecutor,
+                        ContextCompat.getMainExecutor(context),
                         proxy
                     )
                 } catch (t: Throwable) {

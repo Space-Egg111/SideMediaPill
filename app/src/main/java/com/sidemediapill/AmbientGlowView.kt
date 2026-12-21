@@ -3,6 +3,7 @@ package com.sidemediapill
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
@@ -35,6 +36,8 @@ internal class AmbientGlowView(context: Context) : View(context) {
         set(value) {
             if (field == value) return
             field = value
+            dominantShader = null
+            topEdgeShader = null
             invalidate()
         }
 
@@ -42,6 +45,8 @@ internal class AmbientGlowView(context: Context) : View(context) {
         set(value) {
             if (field == value) return
             field = value
+            accentShader = null
+            topEdgeShader = null
             invalidate()
         }
 
@@ -57,6 +62,12 @@ internal class AmbientGlowView(context: Context) : View(context) {
     private var loopScheduled = false
 
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val shaderMatrix = Matrix()
+    private var dominantShader: RadialGradient? = null
+    private var accentShader: RadialGradient? = null
+    private var topEdgeShader: RadialGradient? = null
+    private var topEdgeW = 0f
+    private var topEdgeH = 0f
 
     private val frameRunnable = object : Runnable {
         override fun run() {
@@ -105,6 +116,48 @@ internal class AmbientGlowView(context: Context) : View(context) {
         postOnAnimation(frameRunnable)
     }
 
+    private fun ensureTopEdgeShader(w: Float, h: Float): RadialGradient {
+        val existing = topEdgeShader
+        if (existing != null && topEdgeW == w && topEdgeH == h) return existing
+        val radius = max(w, h) * 0.72f
+        return RadialGradient(
+            w * 0.5f,
+            -h * 0.18f,
+            radius,
+            intArrayOf(
+                ColorExtractor.withAlpha(accentColor, 62),
+                ColorExtractor.withAlpha(dominantColor, 24),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, 0.45f, 1f),
+            Shader.TileMode.CLAMP
+        ).also {
+            topEdgeShader = it
+            topEdgeW = w
+            topEdgeH = h
+        }
+    }
+
+    private fun ensureDominantShader(): RadialGradient =
+        dominantShader ?: RadialGradient(
+            0f,
+            0f,
+            1f,
+            intArrayOf(ColorExtractor.withAlpha(dominantColor, 255), Color.TRANSPARENT),
+            null,
+            Shader.TileMode.CLAMP
+        ).also { dominantShader = it }
+
+    private fun ensureAccentShader(): RadialGradient =
+        accentShader ?: RadialGradient(
+            0f,
+            0f,
+            1f,
+            intArrayOf(ColorExtractor.withAlpha(accentColor, 255), Color.TRANSPARENT),
+            null,
+            Shader.TileMode.CLAMP
+        ).also { accentShader = it }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
@@ -112,56 +165,37 @@ internal class AmbientGlowView(context: Context) : View(context) {
         if (w <= 0f || h <= 0f) return
 
         if (mode == Mode.SOLID_DARK_TOP_EDGE) {
-            val radius = max(w, h) * 0.72f
-            glowPaint.shader = RadialGradient(
-                w * 0.5f,
-                -h * 0.18f,
-                radius,
-                intArrayOf(
-                    ColorExtractor.withAlpha(accentColor, 62),
-                    ColorExtractor.withAlpha(dominantColor, 24),
-                    Color.TRANSPARENT
-                ),
-                floatArrayOf(0f, 0.45f, 1f),
-                Shader.TileMode.CLAMP
-            )
+            glowPaint.alpha = 255
+            glowPaint.shader = ensureTopEdgeShader(w, h)
             canvas.drawRect(0f, 0f, w, h, glowPaint)
             glowPaint.shader = null
             return
         }
+
+        val domShader = ensureDominantShader()
+        val accShader = ensureAccentShader()
 
         val breathA = (sin(pulseTimeSec * 1.15f) + 1f) * 0.5f
         val breathB = (sin(pulseTimeSec * 0.85f + 1.9f) + 1f) * 0.5f
 
         val domAlpha = (70 + (55 * breathA).toInt()).coerceIn(0, 255)
         val domRadius = max(w, h) * (0.62f + 0.14f * breathA)
-        glowPaint.shader = RadialGradient(
-            w * (0.24f + 0.08f * breathA),
-            h * 0.35f,
-            domRadius,
-            intArrayOf(
-                ColorExtractor.withAlpha(dominantColor, domAlpha),
-                Color.TRANSPARENT
-            ),
-            null,
-            Shader.TileMode.CLAMP
-        )
+        shaderMatrix.setScale(domRadius, domRadius)
+        shaderMatrix.postTranslate(w * (0.24f + 0.08f * breathA), h * 0.35f)
+        domShader.setLocalMatrix(shaderMatrix)
+        glowPaint.alpha = domAlpha
+        glowPaint.shader = domShader
         canvas.drawRect(0f, 0f, w, h, glowPaint)
 
         val accAlpha = (52 + (58 * breathB).toInt()).coerceIn(0, 255)
         val accRadius = max(w, h) * (0.52f + 0.15f * breathB)
-        glowPaint.shader = RadialGradient(
-            w * (0.78f - 0.08f * breathB),
-            h * 0.65f,
-            accRadius,
-            intArrayOf(
-                ColorExtractor.withAlpha(accentColor, accAlpha),
-                Color.TRANSPARENT
-            ),
-            null,
-            Shader.TileMode.CLAMP
-        )
+        shaderMatrix.setScale(accRadius, accRadius)
+        shaderMatrix.postTranslate(w * (0.78f - 0.08f * breathB), h * 0.65f)
+        accShader.setLocalMatrix(shaderMatrix)
+        glowPaint.alpha = accAlpha
+        glowPaint.shader = accShader
         canvas.drawRect(0f, 0f, w, h, glowPaint)
         glowPaint.shader = null
+        glowPaint.alpha = 255
     }
 }
