@@ -1,5 +1,6 @@
 package com.sidemediapill
 
+import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
@@ -14,6 +15,8 @@ import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
@@ -37,6 +40,7 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.WindowManager
+import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
@@ -45,6 +49,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import androidx.core.graphics.scale
 import androidx.core.view.doOnAttach
 import androidx.core.view.isGone
 import androidx.dynamicanimation.animation.DynamicAnimation
@@ -53,6 +58,7 @@ import androidx.dynamicanimation.animation.SpringForce
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -156,6 +162,8 @@ class CommandCenterOverlay(
     private var heroArtKenBurnsY: ObjectAnimator? = null
     private var chipShimmerAnimator: ValueAnimator? = null
     private val chipActiveFlags = BooleanArray(6)
+    private var islandArtView: ImageView? = null
+    private var islandKenBurns: AnimatorSet? = null
 
     private val progressTicker = object : Runnable {
         override fun run() {
@@ -246,6 +254,7 @@ class CommandCenterOverlay(
         heroArtSpin = null
         stopHeroArtKenBurns()
         stopChipShimmer()
+        stopIslandKenBurns()
         blurAnimator?.cancel()
         activeScaleX?.cancel()
         activeScaleY?.cancel()
@@ -274,6 +283,7 @@ class CommandCenterOverlay(
         heroArtSpin?.cancel()
         stopHeroArtKenBurns()
         stopChipShimmer()
+        stopIslandKenBurns()
         blurAnimator?.cancel()
         finishDismiss()
     }
@@ -426,6 +436,31 @@ class CommandCenterOverlay(
                 setColor(computeGlassOverlayColor(palette, currentDominant))
             }
         }
+
+        // Faded album-art backdrop (parity with the expanded card): blurred,
+        // center-cropped art under the glow so the island reads as "now playing".
+        val islandArt = ImageView(context).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            alpha = 0.45f
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                setRenderEffect(
+                    RenderEffect.createBlurEffect(45f, 45f, Shader.TileMode.CLAMP)
+                )
+            }
+            visibility = if (settings.cardBackdropStyle == PillPreferences.BACKDROP_SOLID_DARK) {
+                View.GONE
+            } else {
+                View.VISIBLE
+            }
+        }
+        islandArtView = islandArt
+        island.addView(
+            islandArt,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
 
         val glow = AmbientGlowView(context).apply {
             mode = islandGlowMode(settings.cardBackdropStyle)
@@ -900,6 +935,7 @@ class CommandCenterOverlay(
         heroSeekView?.progressStyle = snapshot.progressBarStyle
         heroSeekView?.waveSpeed = snapshot.waveSpeed
         ambientGlowView?.mode = islandGlowMode(snapshot.cardBackdropStyle)
+        applyIslandBackdropStyle()
         refreshIslandGlassColor()
         updateHeroSection()
     }
@@ -1022,15 +1058,22 @@ class CommandCenterOverlay(
         )
     }
 
-    /** Keeps the chip shimmer aligned with the power policy + visibility. */
+    /** Keeps the chip shimmer + backdrop motion aligned with the power policy. */
     private fun syncIslandAnimations() {
-        if (AnimationPolicy.animationsEnabled) startChipShimmer() else stopChipShimmer()
+        if (AnimationPolicy.animationsEnabled) {
+            startChipShimmer()
+            applyIslandBackdropStyle()
+        } else {
+            stopChipShimmer()
+            stopIslandKenBurns()
+        }
     }
 
     private fun stopPowerSensitiveAnimations() {
         stopChipShimmer()
         heroArtSpin?.pause()
         stopHeroArtKenBurns()
+        stopIslandKenBurns()
     }
 
     /**
@@ -1130,6 +1173,112 @@ class CommandCenterOverlay(
         heroArtView?.setScaleY(1f)
     }
 
+    /** Feeds the island's faded art backdrop from the same source as the hero art. */
+    private fun updateIslandBackdropArt(rawArt: Bitmap?) {
+        val view = islandArtView ?: return
+        if (rawArt == null) {
+            view.setImageDrawable(null)
+            return
+        }
+        view.setImageBitmap(prepareIslandBackdropBitmap(rawArt))
+    }
+
+    /** Downscaled backdrop copy; the heavy blur is a RenderEffect on Android 12+. */
+    private fun prepareIslandBackdropBitmap(raw: Bitmap): Bitmap {
+        val targetMax = 200
+        val w = raw.width
+        val h = raw.height
+        val scaled = if (w > targetMax || h > targetMax) {
+            val factor = targetMax.toFloat() / max(w, h).toFloat()
+            raw.scale(
+                (w * factor).toInt().coerceAtLeast(1),
+                (h * factor).toInt().coerceAtLeast(1)
+            )
+        } else {
+            raw
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return scaled
+        // Pre-12: no RenderEffect — emulate blur with an extreme down/up-scale.
+        val tiny = scaled.scale(24, 24)
+        val blurred = tiny.scale(180, 180)
+        tiny.recycle()
+        if (scaled !== raw) scaled.recycle()
+        return blurred
+    }
+
+    /** Applies backdrop-style visibility + motion to the island art backdrop. */
+    private fun applyIslandBackdropStyle() {
+        val view = islandArtView ?: return
+        val style = settings.cardBackdropStyle
+        if (style == PillPreferences.BACKDROP_SOLID_DARK) {
+            view.visibility = View.GONE
+            stopIslandKenBurns()
+            return
+        }
+        view.visibility = View.VISIBLE
+        if (style == PillPreferences.BACKDROP_KEN_BURNS) {
+            startIslandKenBurns()
+        } else {
+            stopIslandKenBurns()
+            view.scaleX = 1.06f
+            view.scaleY = 1.06f
+            view.translationX = 0f
+            view.translationY = 0f
+        }
+    }
+
+    /** Slow zoom + pan on the island backdrop art (ken_burns style), card parity. */
+    private fun startIslandKenBurns() {
+        val view = islandArtView ?: return
+        if (settings.cardBackdropStyle != PillPreferences.BACKDROP_KEN_BURNS) return
+        val anim = islandKenBurns ?: run {
+            view.scaleX = 1.08f
+            view.scaleY = 1.08f
+            val sx = ObjectAnimator.ofFloat(view, View.SCALE_X, 1.08f, 1.22f).apply {
+                duration = 10000L
+                repeatCount = ValueAnimator.INFINITE
+                repeatMode = ValueAnimator.REVERSE
+                interpolator = AccelerateDecelerateInterpolator()
+            }
+            val sy = ObjectAnimator.ofFloat(view, View.SCALE_Y, 1.08f, 1.22f).apply {
+                duration = 10000L
+                repeatCount = ValueAnimator.INFINITE
+                repeatMode = ValueAnimator.REVERSE
+                interpolator = AccelerateDecelerateInterpolator()
+            }
+            val tx = ObjectAnimator.ofFloat(view, View.TRANSLATION_X, -dp(8).toFloat(), dp(8).toFloat()).apply {
+                duration = 12500L
+                repeatCount = ValueAnimator.INFINITE
+                repeatMode = ValueAnimator.REVERSE
+                interpolator = AccelerateDecelerateInterpolator()
+            }
+            val ty = ObjectAnimator.ofFloat(view, View.TRANSLATION_Y, -dp(4).toFloat(), dp(4).toFloat()).apply {
+                duration = 9000L
+                repeatCount = ValueAnimator.INFINITE
+                repeatMode = ValueAnimator.REVERSE
+                interpolator = AccelerateDecelerateInterpolator()
+            }
+            AnimatorSet().apply {
+                playTogether(sx, sy, tx, ty)
+                islandKenBurns = this
+            }
+        }
+        // Decorative: keep breathing while the island is on screen, even paused
+        // (consistent with the island glow policy).
+        if (!anim.isStarted) anim.start() else if (anim.isPaused) anim.resume()
+    }
+
+    private fun stopIslandKenBurns() {
+        islandKenBurns?.cancel()
+        islandKenBurns = null
+        islandArtView?.let {
+            it.scaleX = 1f
+            it.scaleY = 1f
+            it.translationX = 0f
+            it.translationY = 0f
+        }
+    }
+
     private fun syncExtraActivityPages() {
         val stagePager = pager ?: return
         val mPage = mediaPage ?: return
@@ -1213,6 +1362,7 @@ class CommandCenterOverlay(
             ambientGlowView?.isPlaying = true
             heroArtSpin?.pause()
             stopHeroArtKenBurns()
+            islandArtView?.setImageDrawable(null)
             refreshIslandGlassColor()
             pageIndicator?.activeColor = currentAccent
             return
@@ -1250,6 +1400,7 @@ class CommandCenterOverlay(
                 createFallbackArtBitmap(dp(128))
             }
             heroArtView?.setImageBitmap(bmp)
+            updateIslandBackdropArt(media.mediaArt)
         }
 
         applyHeroArtAnimation(media)
