@@ -32,6 +32,7 @@ internal class SnapCardPager(
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val minFlingVel = ViewConfiguration.get(context).scaledMinimumFlingVelocity
     private val scroller = OverScroller(context)
+    private var settling = false
     private var velocityTracker: VelocityTracker? = null
     private var lastX = 0f
     private var downX = 0f
@@ -68,10 +69,12 @@ internal class SnapCardPager(
         if (smooth) {
             scroller.abortAnimation()
             val dx = targetX - scrollX
+            settling = dx != 0
             scroller.startScroll(scrollX, 0, dx, 0, 260)
             postInvalidateOnAnimation()
         } else {
             scroller.abortAnimation()
+            settling = false
             scrollTo(targetX, 0)
             onScrollFractionListener?.invoke(clamped.toFloat())
         }
@@ -84,6 +87,12 @@ internal class SnapCardPager(
                 onScrollFractionListener?.invoke(scrollX / width.toFloat())
             }
             postInvalidateOnAnimation()
+        } else if (settling) {
+            // Settle finished: snap to the exact page boundary and hand the pager
+            // back full brightness (a mid-scroll parallax fade can otherwise stick).
+            settling = false
+            scrollTo(currentPage * width, 0)
+            onScrollFractionListener?.invoke(currentPage.toFloat())
         }
     }
 
@@ -133,6 +142,7 @@ internal class SnapCardPager(
                 downX = event.rawX
                 downY = event.rawY
                 lastX = event.rawX
+                settling = false
                 return true
             }
 

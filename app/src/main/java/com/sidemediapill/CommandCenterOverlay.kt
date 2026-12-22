@@ -51,8 +51,10 @@ import androidx.dynamicanimation.animation.DynamicAnimation
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
 import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * Compact (~218dp tall) Dynamic-Island-style Command Dock exclusive to Full Top-Bar Takeover mode.
@@ -84,6 +86,17 @@ class CommandCenterOverlay(
     private val btAdapter: BluetoothAdapter? =
         (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
     private val glassBlur = GlassBlurEngine(context, windowManager, "Island command dock")
+
+    /** Pauses power-hungry island loops when the system policy disables animations. */
+    private val islandAnimationPolicyListener: (Boolean) -> Unit = { enabled ->
+        when {
+            enabled && isShowing -> {
+                syncIslandAnimations()
+                updateHeroSection()
+            }
+            !enabled -> stopPowerSensitiveAnimations()
+        }
+    }
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var rootContainer: FrameLayout? = null
@@ -139,6 +152,10 @@ class CommandCenterOverlay(
     private var activeTransY: SpringAnimation? = null
     private var blurAnimator: ValueAnimator? = null
     private var heroArtSpin: ObjectAnimator? = null
+    private var heroArtKenBurns: ObjectAnimator? = null
+    private var heroArtKenBurnsY: ObjectAnimator? = null
+    private var chipShimmerAnimator: ValueAnimator? = null
+    private val chipActiveFlags = BooleanArray(6)
 
     private val progressTicker = object : Runnable {
         override fun run() {
@@ -212,6 +229,8 @@ class CommandCenterOverlay(
         PillPreferences.addListener(this, notifyImmediately = true)
         LyricsRepository.addListener(this, notifyImmediately = true)
         mainHandler.post(progressTicker)
+        AnimationPolicy.register(islandAnimationPolicyListener)
+        syncIslandAnimations()
 
         island.animate().alpha(1f).setDuration(170L).start()
         activeScaleX = springTo(island, DynamicAnimation.SCALE_X, 1f, 400f, 0.70f)
@@ -225,6 +244,8 @@ class CommandCenterOverlay(
         mainHandler.removeCallbacks(progressTicker)
         heroArtSpin?.cancel()
         heroArtSpin = null
+        stopHeroArtKenBurns()
+        stopChipShimmer()
         blurAnimator?.cancel()
         activeScaleX?.cancel()
         activeScaleY?.cancel()
@@ -251,6 +272,8 @@ class CommandCenterOverlay(
         dismissed = true
         mainHandler.removeCallbacks(progressTicker)
         heroArtSpin?.cancel()
+        stopHeroArtKenBurns()
+        stopChipShimmer()
         blurAnimator?.cancel()
         finishDismiss()
     }
@@ -262,6 +285,7 @@ class CommandCenterOverlay(
         PillPreferences.removeListener(this)
         LyricsRepository.removeListener(this)
         glassBlur.clear()
+        AnimationPolicy.unregister(islandAnimationPolicyListener)
         val root = rootContainer
         rootContainer = null
         islandContainer = null
@@ -295,9 +319,15 @@ class CommandCenterOverlay(
         dominant: Int
     ): Int {
         val tinted = if (settings.dynamicColors) dominant else palette.neutral1_900
+        val alpha = when {
+            // Solid-dark backdrop reads as a heavier frost so the style is visibly distinct.
+            settings.cardBackdropStyle == PillPreferences.BACKDROP_SOLID_DARK -> 0xD8
+            glassBlur.isBlurActive(settings.glassBlurRadiusPx) -> 0x9C
+            else -> 0xEC
+        }
         return ColorExtractor.withAlpha(
             ColorExtractor.blendOverDark(tinted, 0.28f, 0xFF0B0D14.toInt()),
-            if (glassBlur.isBlurActive(settings.glassBlurRadiusPx)) 0x9C else 0xEC
+            alpha
         )
     }
 
@@ -398,7 +428,7 @@ class CommandCenterOverlay(
         }
 
         val glow = AmbientGlowView(context).apply {
-            mode = AmbientGlowView.Mode.AMBIENT_PULSE
+            mode = islandGlowMode(settings.cardBackdropStyle)
             dominantColor = currentDominant
             accentColor = currentAccent
             isPlaying = true
@@ -446,8 +476,8 @@ class CommandCenterOverlay(
             topMargin = dp(2)
         })
 
-        // Subtle entrance slide for ribbon + stage
-        listOf(ribbon, stagePager).forEachIndexed { idx, v ->
+        // Subtle entrance slide for ribbon, stage and footer
+        listOf(ribbon, stagePager, footer).forEachIndexed { idx, v ->
             v.alpha = 0f
             v.translationY = -dp(8).toFloat()
             v.animate()
@@ -869,6 +899,8 @@ class CommandCenterOverlay(
         settings = snapshot
         heroSeekView?.progressStyle = snapshot.progressBarStyle
         heroSeekView?.waveSpeed = snapshot.waveSpeed
+        ambientGlowView?.mode = islandGlowMode(snapshot.cardBackdropStyle)
+        refreshIslandGlassColor()
         updateHeroSection()
     }
 
@@ -959,6 +991,143 @@ class CommandCenterOverlay(
         refs.tv.setTextColor(if (active) accent else 0xB8FFFFFF.toInt())
         refs.bg.setColor(if (active) ColorExtractor.withAlpha(accent, 48) else 0x1AFFFFFF)
         refs.bg.setStroke(dp(1), if (active) ColorExtractor.withAlpha(accent, 145) else 0x20FFFFFF)
+        val idx = chipIndex(refs)
+        if (idx >= 0) chipActiveFlags[idx] = active
+    }
+
+    private fun chipIndex(refs: MicroChipRefs): Int = when (refs) {
+        chipWifi -> 0
+        chipCell -> 1
+        chipVpn -> 2
+        chipBt -> 3
+        chipTorch -> 4
+        chipRinger -> 5
+        else -> -1
+    }
+
+    /** Maps the user's backdrop style to the island's ambient-glow mode. */
+    private fun islandGlowMode(style: String): AmbientGlowView.Mode = when (style) {
+        PillPreferences.BACKDROP_AURORA_DRIFT -> AmbientGlowView.Mode.AURORA_DRIFT
+        PillPreferences.BACKDROP_SOLID_DARK -> AmbientGlowView.Mode.SOLID_DARK_TOP_EDGE
+        else -> AmbientGlowView.Mode.AMBIENT_PULSE
+    }
+
+    /** Re-tints the island glass so dynamic colors and the backdrop style stay in sync. */
+    private fun refreshIslandGlassColor() {
+        val island = islandContainer ?: return
+        glassBlur.update(
+            island,
+            settings.glassBlurRadiusPx.coerceAtLeast(60),
+            computeGlassOverlayColor(Material3ThemeHelper.getPalette(context), currentDominant)
+        )
+    }
+
+    /** Keeps the chip shimmer aligned with the power policy + visibility. */
+    private fun syncIslandAnimations() {
+        if (AnimationPolicy.animationsEnabled) startChipShimmer() else stopChipShimmer()
+    }
+
+    private fun stopPowerSensitiveAnimations() {
+        stopChipShimmer()
+        heroArtSpin?.pause()
+        stopHeroArtKenBurns()
+    }
+
+    /**
+     * Gentle staggered alpha shimmer across the micro-chip ribbon so the island
+     * reads as "live" while on screen. Active chips shimmer a little deeper.
+     */
+    private fun startChipShimmer() {
+        if (chipShimmerAnimator != null) return
+        chipShimmerAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 3600L
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = LinearInterpolator()
+            addUpdateListener { anim ->
+                val phase = (anim.animatedValue as Float) * 2f * PI.toFloat()
+                shimmerChip(chipWifi, 0, phase)
+                shimmerChip(chipCell, 1, phase)
+                shimmerChip(chipVpn, 2, phase)
+                shimmerChip(chipBt, 3, phase)
+                shimmerChip(chipTorch, 4, phase)
+                shimmerChip(chipRinger, 5, phase)
+            }
+            start()
+        }
+    }
+
+    private fun shimmerChip(refs: MicroChipRefs?, index: Int, phase: Float) {
+        val tv = refs?.tv ?: return
+        val wave = sin(phase + index * 0.85f)
+        tv.alpha = if (chipActiveFlags[index]) 0.88f + 0.12f * wave else 0.95f + 0.05f * wave
+    }
+
+    private fun stopChipShimmer() {
+        chipShimmerAnimator?.cancel()
+        chipShimmerAnimator = null
+        chipWifi?.tv?.alpha = 1f
+        chipCell?.tv?.alpha = 1f
+        chipVpn?.tv?.alpha = 1f
+        chipBt?.tv?.alpha = 1f
+        chipTorch?.tv?.alpha = 1f
+        chipRinger?.tv?.alpha = 1f
+    }
+
+    /**
+     * Drives the backdrop-style hero-art animation: vinyl spin for the vinyl-art
+     * style, a slow Ken-Burns breathing zoom for ken_burns while playing. Other
+     * styles leave the art static.
+     */
+    private fun applyHeroArtAnimation(media: LiveActivityManager.LiveActivity) {
+        val art = heroArtView ?: return
+        val style = settings.cardBackdropStyle
+        when {
+            style == PillPreferences.BACKDROP_VINYL_ART && media.isPlaying && AnimationPolicy.animationsEnabled -> {
+                stopHeroArtKenBurns()
+                val spin = heroArtSpin ?: ObjectAnimator.ofFloat(art, View.ROTATION, 0f, 360f).apply {
+                    duration = 28_000L
+                    repeatCount = ValueAnimator.INFINITE
+                    interpolator = LinearInterpolator()
+                    heroArtSpin = this
+                }
+                if (!spin.isStarted) spin.start()
+                else if (spin.isPaused) spin.resume()
+            }
+            style == PillPreferences.BACKDROP_KEN_BURNS && media.isPlaying && AnimationPolicy.animationsEnabled -> {
+                heroArtSpin?.pause()
+                art.rotation = 0f
+                val bx = heroArtKenBurns ?: ObjectAnimator.ofFloat(art, View.SCALE_X, 1f, 1.085f).apply {
+                    duration = 4200L
+                    repeatMode = ValueAnimator.REVERSE
+                    repeatCount = ValueAnimator.INFINITE
+                    heroArtKenBurns = this
+                }
+                val by = heroArtKenBurnsY ?: ObjectAnimator.ofFloat(art, View.SCALE_Y, 1f, 1.085f).apply {
+                    duration = 4200L
+                    repeatMode = ValueAnimator.REVERSE
+                    repeatCount = ValueAnimator.INFINITE
+                    heroArtKenBurnsY = this
+                }
+                if (!bx.isStarted) bx.start()
+                if (!by.isStarted) by.start()
+            }
+            else -> {
+                heroArtSpin?.pause()
+                stopHeroArtKenBurns()
+                if (style != PillPreferences.BACKDROP_VINYL_ART) {
+                    art.rotation = 0f
+                }
+            }
+        }
+    }
+
+    private fun stopHeroArtKenBurns() {
+        heroArtKenBurns?.cancel()
+        heroArtKenBurns = null
+        heroArtKenBurnsY?.cancel()
+        heroArtKenBurnsY = null
+        heroArtView?.setScaleX(1f)
+        heroArtView?.setScaleY(1f)
     }
 
     private fun syncExtraActivityPages() {
@@ -1039,7 +1208,12 @@ class CommandCenterOverlay(
             heroControlsRow?.alpha = 0.50f
             currentAccent = palette.accent1_200
             currentDominant = palette.neutral1_900
-            ambientGlowView?.isPlaying = false
+            // Keep the island glow breathing while idle: a frozen pulse reads as
+            // a "dimmer" island when the user is just looking at it.
+            ambientGlowView?.isPlaying = true
+            heroArtSpin?.pause()
+            stopHeroArtKenBurns()
+            refreshIslandGlassColor()
             pageIndicator?.activeColor = currentAccent
             return
         }
@@ -1052,10 +1226,13 @@ class CommandCenterOverlay(
 
         ambientGlowView?.dominantColor = dominant
         ambientGlowView?.accentColor = accent
-        ambientGlowView?.isPlaying = media.isPlaying
+        // Decorative glow: keep breathing even when paused so the island never
+        // looks frozen/dim while idle.
+        ambientGlowView?.isPlaying = true
         heroSeekView?.accentColor = accent
         pageIndicator?.activeColor = accent
         heroPlayBg?.setColor(accent)
+        refreshIslandGlassColor()
         heroPlayIcon?.tintColor = if (settings.dynamicColors) media.onAccentColor else palette.neutral1_900
         heroPlayIcon?.kind = if (media.isPlaying) TransportIconDrawable.Kind.PAUSE else TransportIconDrawable.Kind.PLAY
         heroPlayBtn?.invalidate()
@@ -1075,26 +1252,7 @@ class CommandCenterOverlay(
             heroArtView?.setImageBitmap(bmp)
         }
 
-        if (media.isPlaying &&
-            AnimationPolicy.animationsEnabled &&
-            settings.cardBackdropStyle == PillPreferences.BACKDROP_VINYL_ART
-        ) {
-            val spin = heroArtSpin ?: heroArtView?.let { v ->
-                ObjectAnimator.ofFloat(v, View.ROTATION, 0f, 360f).apply {
-                    duration = 28_000L
-                    repeatCount = ValueAnimator.INFINITE
-                    interpolator = LinearInterpolator()
-                    heroArtSpin = this
-                }
-            }
-            if (spin != null && !spin.isStarted) spin.start()
-            else if (spin != null && spin.isPaused) spin.resume()
-        } else {
-            heroArtSpin?.pause()
-            if (settings.cardBackdropStyle != PillPreferences.BACKDROP_VINYL_ART) {
-                heroArtView?.rotation = 0f
-            }
-        }
+        applyHeroArtAnimation(media)
 
         updateHeroLyric()
         updateHeroProgress()
@@ -1122,6 +1280,7 @@ class CommandCenterOverlay(
                 tv.alpha = 0f
                 tv.translationY = dp(4).toFloat()
                 tv.text = line
+                tv.setShadowLayer(8f, 0f, 0f, ColorExtractor.withAlpha(currentAccent, 110))
                 tv.animate().alpha(1f).translationY(0f).setDuration(190L).start()
             }
         } else {
