@@ -8,6 +8,7 @@ import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PathMeasure
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.Shader
@@ -16,6 +17,7 @@ import android.graphics.drawable.Drawable
 import android.os.Build
 import android.util.TypedValue
 import android.view.View
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -367,38 +369,41 @@ internal object FullBarCutoutHelper {
             return CutoutMetrics(0, 0, null)
         }
 
-        val cutout = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val windowCutout = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             statusBarView.rootWindowInsets?.displayCutout
         } else {
             null
-        } ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        }
+        val useWindowCoords = windowCutout != null
+        val cutout = windowCutout ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             statusBarView.display?.cutout
         } else {
             null
         }
 
-        val rects = if (cutout != null) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                cutout.boundingRects
-            } else {
-                emptyList()
-            }
+        val rects = if (cutout != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            cutout.boundingRects
         } else {
             emptyList()
         }
 
         val loc = IntArray(2)
-        statusBarView.getLocationOnScreen(loc)
+        if (useWindowCoords) {
+            statusBarView.getLocationInWindow(loc)
+        } else {
+            statusBarView.getLocationOnScreen(loc)
+        }
         val barLeft = loc[0]
         val barTop = loc[1]
-        val barBottom = barTop + statusBarView.height
+        val barHeight = statusBarView.height
+        val barBottom = barTop + barHeight
 
         // Pick the cutout rect that intersects the status bar vertically and lies closest to center
         val topRect = rects
             .filter { !it.isEmpty && it.bottom > barTop && it.top < barBottom }
             .minByOrNull { r ->
                 val center = (r.left + r.right) / 2
-                kotlin.math.abs(center - (barLeft + barWidth / 2))
+                abs(center - (barLeft + barWidth / 2))
             }
 
         if (topRect == null) {
@@ -409,7 +414,50 @@ internal object FullBarCutoutHelper {
 
         val localLeft = (topRect.left - barLeft - extraPaddingPx).coerceIn(0, barWidth)
         val localRight = (topRect.right - barLeft + extraPaddingPx).coerceIn(localLeft, barWidth)
-        val localCenterY = (topRect.centerY() - barTop).coerceIn(0, statusBarView.height)
+
+        // DisplayCutout.boundingRects anchors top cutouts to y=0, which biases rect.centerY()
+        // upward for floating punch-hole cameras. Use cutoutPath contour bounds on API 31+ when
+        // available and detached from the top bezel; otherwise fall back to status-bar center.
+        var localCenterY: Int? = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && cutout != null) {
+            val path = cutout.cutoutPath
+            if (path != null && !path.isEmpty) {
+                val expandedTop = RectF(
+                    topRect.left - 2f,
+                    topRect.top - 2f,
+                    topRect.right + 2f,
+                    topRect.bottom + 2f
+                )
+                val pm = PathMeasure(path, false)
+                val tmpPath = Path()
+                val tmpRect = RectF()
+                var bestDist = Float.MAX_VALUE
+                var bestArea = -1f
+                var bestRect: RectF? = null
+                do {
+                    val len = pm.length
+                    if (len > 0f) {
+                        tmpPath.reset()
+                        if (pm.getSegment(0f, len, tmpPath, true)) {
+                            tmpPath.computeBounds(tmpRect, true)
+                            if (!tmpRect.isEmpty && RectF.intersects(tmpRect, expandedTop)) {
+                                val dist = abs(tmpRect.centerX() - topRect.centerX())
+                                val area = tmpRect.width() * tmpRect.height()
+                                if (dist < bestDist || (dist == bestDist && area > bestArea)) {
+                                    bestDist = dist
+                                    bestArea = area
+                                    bestRect = RectF(tmpRect)
+                                }
+                            }
+                        }
+                    }
+                } while (pm.nextContour())
+
+                if (bestRect != null && bestRect.top > 1f) {
+                    localCenterY = (bestRect.centerY() - barTop).roundToInt().coerceIn(0, barHeight)
+                }
+            }
+        }
         return CutoutMetrics(localLeft, localRight, localCenterY)
     }
 }

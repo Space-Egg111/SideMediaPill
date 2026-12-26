@@ -254,7 +254,7 @@ object AutoExpandController : LiveActivityManager.Listener, PillPreferences.List
                 if (eventType == EventType.TIMER_NAV_START || eventType == EventType.TRACK_CHANGE) {
                     LiveActivityManager.spotlightActivity(activity.id, durationMs)
                 } else {
-                    LiveActivityManager.setSelectedActivityId(activity.id)
+                    LiveActivityManager.setSelectedActivityId(activity.id, clearSpotlight = false)
                 }
 
                 isFullCardAutoExpanded = true

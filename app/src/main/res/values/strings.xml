@@ -1,4 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="app_name">SideMediaPill</string>
     <string name="module_description">Injects a rounded left-side status bar media pill with swipe-to-skip and an expandable SpringAnimation playback card.</string>
+
+    <string name="nav_general">General</string>
+    <string name="nav_appearance">Style</string>
+    <string name="nav_behavior">Behavior</string>
+    <string name="nav_activities">Activities</string>
+
+    <string name="subtitle_general">Status, layout mode, and lockscreen</string>
+    <string name="subtitle_appearance">Colors, backdrops, seekbar, and glass</string>
+    <string name="subtitle_behavior">Gestures, haptics, and auto-expand</string>
+    <string name="subtitle_activities">Live categories and hardware events</string>
+
+    <string name="status_checking">Checking…</string>
+    <string name="status_active_short">Active</string>
+    <string name="status_scoped_short">Restart UI</string>
+    <string name="status_inactive_short">Inactive</string>
 </resources>

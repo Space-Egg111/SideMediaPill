@@ -1,0 +1,272 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/scroll_appearance"
+    style="@style/SmpPageScroll">
+
+    <LinearLayout
+        android:id="@+id/container_appearance"
+        style="@style/SmpPageContainer">
+
+        <!-- Theme & Backdrop Card -->
+        <com.google.android.material.card.MaterialCardView style="@style/SmpCard">
+
+            <LinearLayout style="@style/SmpCardBody">
+
+                <TextView
+                    style="@style/SmpSectionHeader"
+                    android:text="Theme &amp; Backdrop" />
+
+                <LinearLayout style="@style/SmpRow">
+
+                    <LinearLayout style="@style/SmpRowText">
+
+                        <TextView
+                            style="@style/SmpRowTitle"
+                            android:text="Dynamic Album Colors" />
+
+                        <TextView
+                            style="@style/SmpRowSubtitle"
+                            android:text="Tint pill, accent buttons, and seek wave from cover art" />
+                    </LinearLayout>
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/switch_dynamic_colors"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:checked="true" />
+                </LinearLayout>
+
+                <View style="@style/SmpDivider" />
+
+                <TextView
+                    style="@style/SmpRowTitle"
+                    android:layout_marginTop="4dp"
+                    android:text="Card Backdrop Style" />
+
+                <TextView
+                    style="@style/SmpRowSubtitle"
+                    android:layout_marginBottom="10dp"
+                    android:text="Artwork background on the expanded card and island dock" />
+
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/chips_backdrop_style"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    app:chipSpacingHorizontal="8dp"
+                    app:chipSpacingVertical="6dp"
+                    app:selectionRequired="true"
+                    app:singleSelection="true">
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chip_backdrop_ken_burns"
+                        style="@style/SmpChip"
+                        android:text="Ken Burns Drift" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chip_backdrop_ambient_pulse"
+                        style="@style/SmpChip"
+                        android:text="Ambient Pulse" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chip_backdrop_vinyl_art"
+                        style="@style/SmpChip"
+                        android:text="Vinyl Spin" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chip_backdrop_solid_dark"
+                        style="@style/SmpChip"
+                        android:text="Solid Dark" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chip_backdrop_aurora_drift"
+                        style="@style/SmpChip"
+                        android:text="Aurora Drift" />
+                </com.google.android.material.chip.ChipGroup>
+
+                <View
+                    style="@style/SmpDivider"
+                    android:layout_marginTop="12dp" />
+
+                <LinearLayout style="@style/SmpSliderHeader">
+
+                    <TextView
+                        style="@style/SmpSliderTitle"
+                        android:text="Expanded Card Artwork Size" />
+
+                    <TextView
+                        android:id="@+id/value_expanded_artwork_size"
+                        style="@style/SmpSliderValue"
+                        android:text="60 dp" />
+                </LinearLayout>
+
+                <com.google.android.material.slider.Slider
+                    android:id="@+id/slider_expanded_artwork_size"
+                    style="@style/SmpSlider"
+                    android:stepSize="1.0"
+                    android:value="60.0"
+                    android:valueFrom="44.0"
+                    android:valueTo="76.0" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Progress & Motion Card -->
+        <com.google.android.material.card.MaterialCardView style="@style/SmpCard">
+
+            <LinearLayout style="@style/SmpCardBody">
+
+                <TextView
+                    style="@style/SmpSectionHeader"
+                    android:text="Progress &amp; Motion" />
+
+                <TextView
+                    style="@style/SmpRowTitle"
+                    android:layout_marginTop="2dp"
+                    android:text="Progress Bar Style" />
+
+                <TextView
+                    style="@style/SmpRowSubtitle"
+                    android:layout_marginBottom="10dp"
+                    android:text="Choose the animated seekbar waveform style" />
+
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/chips_progress_style"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    app:chipSpacingHorizontal="8dp"
+                    app:chipSpacingVertical="6dp"
+                    app:selectionRequired="true"
+                    app:singleSelection="true">
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chip_progress_squiggly"
+                        style="@style/SmpChip"
+                        android:text="Squiggly Wave" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chip_progress_double"
+                        style="@style/SmpChip"
+                        android:text="Double Wave" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chip_progress_equalizer"
+                        style="@style/SmpChip"
+                        android:text="Equalizer Bars" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chip_progress_classic"
+                        style="@style/SmpChip"
+                        android:text="Classic Pill" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chip_progress_comet"
+                        style="@style/SmpChip"
+                        android:text="Comet Trail" />
+                </com.google.android.material.chip.ChipGroup>
+
+                <View
+                    style="@style/SmpDivider"
+                    android:layout_marginTop="12dp" />
+
+                <LinearLayout style="@style/SmpSliderHeader">
+
+                    <TextView
+                        style="@style/SmpSliderTitle"
+                        android:text="Wave Speed" />
+
+                    <TextView
+                        android:id="@+id/value_wave_speed"
+                        style="@style/SmpSliderValue"
+                        android:text="1.0x" />
+                </LinearLayout>
+
+                <TextView
+                    style="@style/SmpRowSubtitle"
+                    android:text="Adjusts seekbar wave and equalizer animation speed" />
+
+                <com.google.android.material.slider.Slider
+                    android:id="@+id/slider_wave_speed"
+                    style="@style/SmpSlider"
+                    android:stepSize="0.1"
+                    android:value="1.0"
+                    android:valueFrom="0.5"
+                    android:valueTo="2.0" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Frosted Glass Card -->
+        <com.google.android.material.card.MaterialCardView
+            style="@style/SmpCard"
+            android:layout_marginBottom="0dp">
+
+            <LinearLayout style="@style/SmpCardBody">
+
+                <TextView
+                    style="@style/SmpSectionHeader"
+                    android:text="Frosted Glass &amp; Material 3" />
+
+                <LinearLayout style="@style/SmpSliderHeader">
+
+                    <TextView
+                        style="@style/SmpSliderTitle"
+                        android:text="Glass Blur Intensity" />
+
+                    <TextView
+                        android:id="@+id/value_glass_blur"
+                        style="@style/SmpSliderValue"
+                        android:text="90 px" />
+                </LinearLayout>
+
+                <com.google.android.material.slider.Slider
+                    android:id="@+id/slider_glass_blur"
+                    style="@style/SmpSlider"
+                    android:stepSize="1.0"
+                    android:value="90.0"
+                    android:valueFrom="0.0"
+                    android:valueTo="120.0" />
+
+                <LinearLayout style="@style/SmpSliderHeader">
+
+                    <TextView
+                        style="@style/SmpSliderTitle"
+                        android:text="Material 3 Tint Strength" />
+
+                    <TextView
+                        android:id="@+id/value_m3_tint"
+                        style="@style/SmpSliderValue"
+                        android:text="22%" />
+                </LinearLayout>
+
+                <com.google.android.material.slider.Slider
+                    android:id="@+id/slider_m3_tint"
+                    style="@style/SmpSlider"
+                    android:stepSize="1.0"
+                    android:value="22.0"
+                    android:valueFrom="14.0"
+                    android:valueTo="45.0" />
+
+                <View style="@style/SmpDivider" />
+
+                <LinearLayout style="@style/SmpRow">
+
+                    <LinearLayout style="@style/SmpRowText">
+
+                        <TextView
+                            style="@style/SmpRowTitle"
+                            android:text="Frosted Glass on Media Card" />
+
+                        <TextView
+                            style="@style/SmpRowSubtitle"
+                            android:text="Let wallpaper blur and subtle album art tint show through" />
+                    </LinearLayout>
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/switch_glass_media_card"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:checked="true" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+    </LinearLayout>
+</ScrollView>

@@ -21,6 +21,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
 import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
@@ -64,6 +65,7 @@ internal object IgnoredPickers {
         val workingSelection = currentSelection.mapTo(HashSet()) { it.uppercase(Locale.US) }
         val textPrimary = ContextCompat.getColor(activity, R.color.smp_text_primary)
         val textSecondary = ContextCompat.getColor(activity, R.color.smp_text_secondary)
+        val primaryColor = ContextCompat.getColor(activity, R.color.smp_primary)
 
         val deviceMap = LinkedHashMap<String, BluetoothDeviceItem>()
         val btManager = activity.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
@@ -111,7 +113,7 @@ internal object IgnoredPickers {
 
         val container = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(activity, 20), dp(activity, 10), dp(activity, 20), dp(activity, 4))
+            setPadding(dp(activity, 20), dp(activity, 8), dp(activity, 20), dp(activity, 4))
         }
 
         var adapterList: BaseAdapter? = null
@@ -120,20 +122,34 @@ internal object IgnoredPickers {
                 text = "No paired or connected Bluetooth devices found."
                 setTextColor(textSecondary)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                setPadding(dp(activity, 4), dp(activity, 16), dp(activity, 4), dp(activity, 16))
+                setPadding(dp(activity, 4), dp(activity, 18), dp(activity, 4), dp(activity, 18))
             }
             container.addView(emptyView)
         } else {
             val subtitleView = TextView(activity).apply {
-                text = "Ignored devices won't trigger pill pop-ins or stack cards (e.g., smartwatches)."
+                text = "Ignored devices won't trigger pill pop-ins or stack cards."
                 setTextColor(textSecondary)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                setPadding(dp(activity, 2), 0, dp(activity, 2), dp(activity, 8))
+                setPadding(dp(activity, 2), 0, dp(activity, 2), dp(activity, 6))
             }
             container.addView(subtitleView)
 
+            val countView = TextView(activity).apply {
+                setTextColor(primaryColor)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setPadding(dp(activity, 2), 0, dp(activity, 2), dp(activity, 6))
+            }
+            fun updateCount() {
+                countView.text = formatSelectionCount(workingSelection.size, "device", "devices")
+            }
+            updateCount()
+            container.addView(countView)
+
+            val rippleBg = resolveSelectableRipple(activity)
             val listView = ListView(activity).apply {
                 dividerHeight = 0
+                if (rippleBg != 0) setSelector(rippleBg)
             }
             val listAdapter = object : BaseAdapter() {
                 override fun getCount(): Int = items.size
@@ -160,18 +176,18 @@ internal object IgnoredPickers {
                         }
                         val textCol = LinearLayout(activity).apply {
                             orientation = LinearLayout.VERTICAL
-                            setPadding(dp(activity, 4), 0, dp(activity, 8), 0)
+                            setPadding(dp(activity, 2), 0, dp(activity, 10), 0)
                         }
                         titleView = TextView(activity).apply {
                             setTextColor(textPrimary)
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                             isSingleLine = true
                             ellipsize = TextUtils.TruncateAt.END
                         }
                         subView = TextView(activity).apply {
                             setTextColor(textSecondary)
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                             isSingleLine = true
                             ellipsize = TextUtils.TruncateAt.END
                         }
@@ -203,11 +219,11 @@ internal object IgnoredPickers {
             listView.adapter = listAdapter
             listView.setOnItemClickListener { _, _, position, _ ->
                 val item = items.getOrNull(position) ?: return@setOnItemClickListener
-                if (item.address in workingSelection) {
-                    workingSelection.remove(item.address)
-                } else {
+                HapticHelper.contextClick(listView)
+                if (!workingSelection.remove(item.address)) {
                     workingSelection.add(item.address)
                 }
+                updateCount()
                 listAdapter.notifyDataSetChanged()
             }
 
@@ -290,55 +306,92 @@ internal object IgnoredPickers {
         val workingSelection = currentSelection.toMutableSet()
         val textPrimary = ContextCompat.getColor(activity, R.color.smp_text_primary)
         val textSecondary = ContextCompat.getColor(activity, R.color.smp_text_secondary)
+        val primaryColor = ContextCompat.getColor(activity, R.color.smp_primary)
         val surfaceVariant = ContextCompat.getColor(activity, R.color.smp_surface_variant)
         val outlineColor = ContextCompat.getColor(activity, R.color.smp_outline)
 
         val container = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(activity, 20), dp(activity, 12), dp(activity, 20), dp(activity, 4))
+            setPadding(dp(activity, 20), dp(activity, 10), dp(activity, 20), dp(activity, 4))
         }
 
-        val searchInput = EditText(activity).apply {
-            hint = "Search apps or package names..."
-            setHintTextColor(textSecondary)
-            setTextColor(textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            isSingleLine = true
-            setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10))
+        val searchBox = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(activity, 12), dp(activity, 4), dp(activity, 4), dp(activity, 4))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(activity, 12).toFloat()
+                cornerRadius = dp(activity, 14).toFloat()
                 setColor(surfaceVariant)
                 setStroke(dp(activity, 1), outlineColor)
             }
         }
+        val searchIcon = ImageView(activity).apply {
+            setImageResource(R.drawable.ic_search)
+            setColorFilter(textSecondary)
+        }
+        val searchInput = EditText(activity).apply {
+            hint = "Search apps or packages…"
+            setHintTextColor(textSecondary)
+            setTextColor(textPrimary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            isSingleLine = true
+            background = null
+            setPadding(dp(activity, 8), dp(activity, 8), dp(activity, 8), dp(activity, 8))
+        }
+        val clearBtn = ImageButton(activity).apply {
+            setImageResource(R.drawable.ic_close)
+            setColorFilter(textSecondary)
+            contentDescription = "Clear search"
+            visibility = View.GONE
+            val ripple = resolveSelectableRippleBorderless(activity)
+            if (ripple != 0) setBackgroundResource(ripple) else background = null
+            setOnClickListener {
+                searchInput.text?.clear()
+            }
+        }
+        searchBox.addView(searchIcon, LinearLayout.LayoutParams(dp(activity, 18), dp(activity, 18)))
+        searchBox.addView(searchInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        searchBox.addView(clearBtn, LinearLayout.LayoutParams(dp(activity, 34), dp(activity, 34)))
         container.addView(
-            searchInput,
+            searchBox,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         )
 
-        val systemRow = LinearLayout(activity).apply {
+        val metaRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(activity, 2), dp(activity, 10), dp(activity, 2), dp(activity, 6))
+            setPadding(dp(activity, 2), dp(activity, 8), dp(activity, 2), dp(activity, 4))
         }
+        val countView = TextView(activity).apply {
+            setTextColor(primaryColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        }
+        fun updateCount() {
+            countView.text = formatSelectionCount(workingSelection.size, "app", "apps")
+        }
+        updateCount()
+
         val systemLabel = TextView(activity).apply {
-            text = "Show system apps"
+            text = "System apps"
             setTextColor(textSecondary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setPadding(0, 0, dp(activity, 8), 0)
         }
         val systemSwitch = MaterialSwitch(activity).apply {
             isChecked = false
         }
-        systemRow.addView(systemLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        systemRow.addView(systemSwitch)
-        container.addView(systemRow)
+        metaRow.addView(countView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        metaRow.addView(systemLabel)
+        metaRow.addView(systemSwitch)
+        container.addView(metaRow)
 
         val loadingBar = ProgressBar(activity).apply {
-            setPadding(0, dp(activity, 24), 0, dp(activity, 24))
+            setPadding(0, dp(activity, 28), 0, dp(activity, 28))
         }
         container.addView(
             loadingBar,
@@ -350,9 +403,21 @@ internal object IgnoredPickers {
             }
         )
 
+        val emptySearchView = TextView(activity).apply {
+            text = "No matching apps"
+            gravity = Gravity.CENTER
+            setTextColor(textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setPadding(0, dp(activity, 28), 0, dp(activity, 28))
+            visibility = View.GONE
+        }
+        container.addView(emptySearchView)
+
+        val rippleBg = resolveSelectableRipple(activity)
         val listView = ListView(activity).apply {
             dividerHeight = 0
             visibility = View.GONE
+            if (rippleBg != 0) setSelector(rippleBg)
         }
         val listHeightPx = (activity.resources.displayMetrics.heightPixels * 0.46f)
             .roundToInt()
@@ -367,6 +432,7 @@ internal object IgnoredPickers {
 
         var allApps: List<InstalledAppItem> = emptyList()
         var filteredApps: List<InstalledAppItem> = emptyList()
+        var appsLoaded = false
 
         val adapter = object : BaseAdapter() {
             override fun getCount(): Int = filteredApps.size
@@ -404,8 +470,8 @@ internal object IgnoredPickers {
                     }
                     titleView = TextView(activity).apply {
                         setTextColor(textPrimary)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                         isSingleLine = true
                         ellipsize = TextUtils.TruncateAt.END
                     }
@@ -439,6 +505,7 @@ internal object IgnoredPickers {
 
         fun applyFilter() {
             val query = searchInput.text?.toString()?.trim()?.lowercase(Locale.US).orEmpty()
+            clearBtn.visibility = if (query.isEmpty()) View.GONE else View.VISIBLE
             val showSystem = systemSwitch.isChecked
             filteredApps = allApps.filter { app ->
                 val passesSystem = showSystem || !app.isSystem || app.packageName in workingSelection
@@ -447,16 +514,21 @@ internal object IgnoredPickers {
                     app.packageName.lowercase(Locale.US).contains(query)
                 passesSystem && passesQuery
             }
+            if (appsLoaded) {
+                val empty = filteredApps.isEmpty()
+                emptySearchView.visibility = if (empty) View.VISIBLE else View.GONE
+                listView.visibility = if (empty) View.GONE else View.VISIBLE
+            }
             adapter.notifyDataSetChanged()
         }
 
         listView.setOnItemClickListener { _, _, position, _ ->
             val item = filteredApps.getOrNull(position) ?: return@setOnItemClickListener
-            if (item.packageName in workingSelection) {
-                workingSelection.remove(item.packageName)
-            } else {
+            HapticHelper.contextClick(listView)
+            if (!workingSelection.remove(item.packageName)) {
                 workingSelection.add(item.packageName)
             }
+            updateCount()
             adapter.notifyDataSetChanged()
         }
 
@@ -524,10 +596,35 @@ internal object IgnoredPickers {
                     return@runOnUiThread
                 }
                 allApps = loaded
+                appsLoaded = true
                 loadingBar.visibility = View.GONE
-                listView.visibility = View.VISIBLE
                 applyFilter()
             }
+        }
+    }
+
+    private fun formatSelectionCount(count: Int, singular: String, plural: String): String =
+        when (count) {
+            0 -> "No $plural selected"
+            1 -> "1 $singular selected"
+            else -> "$count $plural selected"
+        }
+
+    private fun resolveSelectableRipple(context: Context): Int {
+        val out = TypedValue()
+        return if (context.theme.resolveAttribute(android.R.attr.selectableItemBackground, out, true)) {
+            out.resourceId
+        } else {
+            0
+        }
+    }
+
+    private fun resolveSelectableRippleBorderless(context: Context): Int {
+        val out = TypedValue()
+        return if (context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, out, true)) {
+            out.resourceId
+        } else {
+            0
         }
     }
 
@@ -558,5 +655,5 @@ internal object IgnoredPickers {
             TypedValue.COMPLEX_UNIT_DIP,
             value.toFloat(),
             context.resources.displayMetrics
-        ).toInt()
+        ).roundToInt()
 }

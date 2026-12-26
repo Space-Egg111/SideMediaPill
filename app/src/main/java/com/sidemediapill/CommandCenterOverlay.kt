@@ -118,6 +118,8 @@ class CommandCenterOverlay(
     private var selectedMedia: LiveActivityManager.LiveActivity? = null
     private val activityPageHolders = LinkedHashMap<String, ActivityPageHolder>()
     private var lastPagerActivityIds: List<String> = emptyList()
+    private var lastPagerExtras: List<LiveActivityManager.LiveActivity> = emptyList()
+    private var lastSyncedSelectedId: String? = null
 
     private var currentAccent: Int = ColorExtractor.DEFAULT_COLORS.vibrantAccent
     private var currentDominant: Int = ColorExtractor.DEFAULT_COLORS.dominantColor
@@ -180,7 +182,6 @@ class CommandCenterOverlay(
 
     fun show() {
         if (isShowing) return
-        isShowing = true
         dismissed = false
 
         glassBlur.refreshCrossWindowBlurEnabled()
@@ -211,11 +212,14 @@ class CommandCenterOverlay(
         island.translationY = -dp(18).toFloat()
 
         val lp = createWindowParams()
+        isShowing = true
+        LiveActivityManager.isExpandedCardOpen = true
         try {
             windowManager.addView(root, lp)
         } catch (t: Throwable) {
             Log.e(ModuleMain.TAG, "Failed to show CommandCenterOverlay: ${t.message}", t)
             isShowing = false
+            LiveActivityManager.isExpandedCardOpen = false
             rootContainer = null
             islandContainer = null
             onDismissed()
@@ -246,9 +250,12 @@ class CommandCenterOverlay(
         activeTransY = springTo(island, DynamicAnimation.TRANSLATION_Y, 0f, 380f, 0.74f)
     }
 
-    fun dismiss() {
+    fun dismiss(fromAutoDismiss: Boolean = false) {
         if (!isShowing || dismissed) return
         dismissed = true
+        if (!fromAutoDismiss) {
+            pager?.currentPage?.let { selectActivityForPage(it) }
+        }
         mainHandler.removeCallbacks(progressTicker)
         heroArtSpin?.cancel()
         heroArtSpin = null
@@ -290,6 +297,7 @@ class CommandCenterOverlay(
 
     private fun finishDismiss() {
         isShowing = false
+        LiveActivityManager.isExpandedCardOpen = false
         TopBarTelemetryMonitor.release(this)
         LiveActivityManager.removeListener(this)
         PillPreferences.removeListener(this)
@@ -437,11 +445,11 @@ class CommandCenterOverlay(
             }
         }
 
-        // Faded album-art backdrop (parity with the expanded card): blurred,
-        // center-cropped art under the glow so the island reads as "now playing".
+        // Shared album-art backdrop intentionally persists across ALL island panels
+        // (Media + Timer / Live Activities) for visual continuity.
         val islandArt = ImageView(context).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            alpha = 0.45f
+            alpha = SHARED_ART_BACKDROP_ALPHA
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 setRenderEffect(
                     RenderEffect.createBlurEffect(45f, 45f, Shader.TileMode.CLAMP)
@@ -489,6 +497,7 @@ class CommandCenterOverlay(
         val stagePager = SnapCardPager(context, fixedHeightPx = dp(STAGE_HEIGHT_DP)).apply {
             onPageSelectedListener = { idx ->
                 pageIndicator?.currentPage = idx
+                selectActivityForPage(idx)
                 onUserInteraction?.invoke()
             }
             onScrollFractionListener = { offset ->
@@ -842,6 +851,8 @@ class CommandCenterOverlay(
                     val next = (p.currentPage + 1) % p.childCount
                     p.setCurrentPage(next, smooth = true)
                     currentPage = next
+                    selectActivityForPage(next)
+                    onUserInteraction?.invoke()
                     HapticHelper.clockTick(this)
                 }
             }
@@ -947,7 +958,7 @@ class CommandCenterOverlay(
         this.activities = activities
         selectedMedia = activities.firstOrNull { it.type == LiveActivityManager.ActivityType.MEDIA }
         updateHeroSection()
-        syncExtraActivityPages()
+        syncExtraActivityPages(selectedActivity)
         syncRibbonStatus()
     }
 
@@ -1173,13 +1184,14 @@ class CommandCenterOverlay(
         heroArtView?.setScaleY(1f)
     }
 
-    /** Feeds the island's faded art backdrop from the same source as the hero art. */
+    /** Feeds the shared island art backdrop shown across Media and all Live Activity panels. */
     private fun updateIslandBackdropArt(rawArt: Bitmap?) {
         val view = islandArtView ?: return
-        if (rawArt == null) {
+        if (rawArt == null || rawArt.isRecycled) {
             view.setImageDrawable(null)
             return
         }
+        view.alpha = SHARED_ART_BACKDROP_ALPHA
         view.setImageBitmap(prepareIslandBackdropBitmap(rawArt))
     }
 
@@ -1216,6 +1228,7 @@ class CommandCenterOverlay(
             return
         }
         view.visibility = View.VISIBLE
+        view.alpha = SHARED_ART_BACKDROP_ALPHA
         if (style == PillPreferences.BACKDROP_KEN_BURNS) {
             startIslandKenBurns()
         } else {
@@ -1279,12 +1292,37 @@ class CommandCenterOverlay(
         }
     }
 
-    private fun syncExtraActivityPages() {
+    private fun activityForPage(pageIndex: Int): LiveActivityManager.LiveActivity? {
+        return if (pageIndex == 0) {
+            selectedMedia
+        } else {
+            lastPagerExtras.getOrNull(pageIndex - 1)
+        }
+    }
+
+    private fun pageIndexForActivity(selected: LiveActivityManager.LiveActivity?): Int {
+        if (selected == null || selected.type == LiveActivityManager.ActivityType.MEDIA) {
+            return 0
+        }
+        val extraIdx = lastPagerExtras.indexOfFirst { it.id == selected.id }
+        return if (extraIdx >= 0) extraIdx + 1 else 0
+    }
+
+    private fun selectActivityForPage(pageIndex: Int) {
+        val act = activityForPage(pageIndex) ?: return
+        lastSyncedSelectedId = act.id
+        LiveActivityManager.setSelectedActivityId(act.id)
+    }
+
+    private fun syncExtraActivityPages(selectedActivity: LiveActivityManager.LiveActivity?) {
         val stagePager = pager ?: return
         val mPage = mediaPage ?: return
         val palette = Material3ThemeHelper.getPalette(context)
         val extras = activities.filter { it.type != LiveActivityManager.ActivityType.MEDIA }
         val ids = extras.map { it.id }
+
+        val selectionChanged = selectedActivity?.id != lastSyncedSelectedId
+        lastPagerExtras = extras
 
         if (ids == lastPagerActivityIds) {
             for (act in extras) {
@@ -1299,6 +1337,14 @@ class CommandCenterOverlay(
                         onDismiss = ::dismiss
                     )
                 }
+            }
+            if (selectionChanged && !stagePager.isDragging) {
+                val target = pageIndexForActivity(selectedActivity).coerceIn(0, stagePager.childCount - 1)
+                if (stagePager.currentPage != target) {
+                    stagePager.setCurrentPage(target, smooth = false)
+                }
+                pageIndicator?.currentPage = target
+                lastSyncedSelectedId = selectedActivity?.id
             }
             return
         }
@@ -1330,10 +1376,15 @@ class CommandCenterOverlay(
             )
             stagePager.addView(holder.root)
         }
-        val clamped = prevPage.coerceIn(0, stagePager.childCount - 1)
-        stagePager.setCurrentPage(clamped, smooth = false)
+        val target = if (selectedActivity != null) {
+            pageIndexForActivity(selectedActivity)
+        } else {
+            prevPage
+        }.coerceIn(0, stagePager.childCount - 1)
+        stagePager.setCurrentPage(target, smooth = false)
         pageIndicator?.pageCount = stagePager.childCount
-        pageIndicator?.currentPage = clamped
+        pageIndicator?.currentPage = target
+        lastSyncedSelectedId = selectedActivity?.id
     }
 
     private fun updateHeroSection() {
@@ -1362,6 +1413,7 @@ class CommandCenterOverlay(
             ambientGlowView?.isPlaying = true
             heroArtSpin?.pause()
             stopHeroArtKenBurns()
+            lastArtKey = null
             islandArtView?.setImageDrawable(null)
             refreshIslandGlassColor()
             pageIndicator?.activeColor = currentAccent
@@ -1391,16 +1443,21 @@ class CommandCenterOverlay(
         heroSubTv?.text = media.subtitle
         heroSubTv?.visibility = if (media.subtitle.isBlank()) View.GONE else View.VISIBLE
 
-        val artKey = "${media.mediaArt?.hashCode() ?: 0}"
+        val mediaArt = media.mediaArt?.takeUnless { it.isRecycled }
+        val artKey = if (mediaArt != null) {
+            "${System.identityHashCode(mediaArt)}:${mediaArt.generationId}"
+        } else {
+            "none"
+        }
         if (artKey != lastArtKey) {
             lastArtKey = artKey
-            val bmp = if (media.mediaArt != null) {
-                Bitmap.createScaledBitmap(media.mediaArt, dp(128), dp(128), true)
+            val bmp = if (mediaArt != null) {
+                Bitmap.createScaledBitmap(mediaArt, dp(128), dp(128), true)
             } else {
                 createFallbackArtBitmap(dp(128))
             }
             heroArtView?.setImageBitmap(bmp)
-            updateIslandBackdropArt(media.mediaArt)
+            updateIslandBackdropArt(mediaArt)
         }
 
         applyHeroArtAnimation(media)
@@ -1626,5 +1683,6 @@ class CommandCenterOverlay(
 
     private companion object {
         const val STAGE_HEIGHT_DP = 144
+        const val SHARED_ART_BACKDROP_ALPHA = 0.45f
     }
 }

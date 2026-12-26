@@ -1,0 +1,559 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/scroll_general"
+    style="@style/SmpPageScroll">
+
+    <LinearLayout
+        android:id="@+id/container_general"
+        style="@style/SmpPageContainer">
+
+        <!-- LSPosed Status Card -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/status_card"
+            style="@style/SmpCard">
+
+            <LinearLayout style="@style/SmpCardBody">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <View
+                        android:id="@+id/status_dot"
+                        android:layout_width="9dp"
+                        android:layout_height="9dp"
+                        android:layout_marginEnd="10dp" />
+
+                    <TextView
+                        android:id="@+id/status_title"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:fontFamily="sans-serif-medium"
+                        android:text="Checking LSPosed status…"
+                        android:textColor="@color/smp_text_primary"
+                        android:textSize="15.5sp" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/status_subtitle"
+                    style="@style/SmpRowSubtitle"
+                    android:layout_width="match_parent"
+                    android:layout_marginTop="5dp"
+                    android:text="Scope: com.android.systemui" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:orientation="horizontal">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_request_scope"
+                        style="@style/Widget.Material3.Button.TonalButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="10dp"
+                        android:minHeight="40dp"
+                        android:text="Request Scope"
+                        android:visibility="gone"
+                        app:cornerRadius="12dp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_restart_systemui"
+                        style="@style/Widget.Material3.Button"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:minHeight="40dp"
+                        android:text="Restart SystemUI"
+                        android:textColor="@color/smp_on_primary"
+                        app:backgroundTint="@color/smp_primary"
+                        app:cornerRadius="12dp" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Master Enable Card -->
+        <com.google.android.material.card.MaterialCardView style="@style/SmpCard">
+
+            <LinearLayout
+                style="@style/SmpCardBody"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp">
+
+                <LinearLayout style="@style/SmpRow">
+
+                    <LinearLayout style="@style/SmpRowText">
+
+                        <TextView
+                            style="@style/SmpRowTitle"
+                            android:text="Enable SideMediaPill" />
+
+                        <TextView
+                            style="@style/SmpRowSubtitle"
+                            android:text="Master switch for status bar pill, full bar, and lockscreen bar" />
+                    </LinearLayout>
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/switch_enable_pill"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:checked="true" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Top Bar Mode Card -->
+        <com.google.android.material.card.MaterialCardView style="@style/SmpCard">
+
+            <LinearLayout style="@style/SmpCardBody">
+
+                <TextView
+                    style="@style/SmpSectionHeader"
+                    android:text="Top Bar Mode" />
+
+                <TextView
+                    style="@style/SmpRowSubtitle"
+                    android:layout_marginTop="0dp"
+                    android:layout_marginBottom="10dp"
+                    android:text="Use the compact side capsule or replace the entire status bar" />
+
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/chips_status_bar_mode"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    app:chipSpacingHorizontal="8dp"
+                    app:chipSpacingVertical="6dp"
+                    app:selectionRequired="true"
+                    app:singleSelection="true">
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chip_mode_compact_pill"
+                        style="@style/SmpChip"
+                        android:text="Compact Pill" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chip_mode_full_bar"
+                        style="@style/SmpChip"
+                        android:text="Full Top Bar" />
+                </com.google.android.material.chip.ChipGroup>
+
+                <!-- Compact Pill Options -->
+                <LinearLayout
+                    android:id="@+id/compact_pill_options_container"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="vertical">
+
+                    <View style="@style/SmpDivider" />
+
+                    <LinearLayout style="@style/SmpRow">
+
+                        <LinearLayout style="@style/SmpRowText">
+
+                            <TextView
+                                style="@style/SmpRowTitle"
+                                android:text="Absorb System Chips" />
+
+                            <TextView
+                                style="@style/SmpRowSubtitle"
+                                android:text="Hide duplicate timer and live chips and stack them inside the pill" />
+                        </LinearLayout>
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/switch_absorb_system_chips"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:checked="true" />
+                    </LinearLayout>
+
+                    <View style="@style/SmpDivider" />
+
+                    <LinearLayout style="@style/SmpSliderHeader">
+
+                        <TextView
+                            style="@style/SmpSliderTitle"
+                            android:text="Max Pill Width" />
+
+                        <TextView
+                            android:id="@+id/value_max_width"
+                            style="@style/SmpSliderValue"
+                            android:text="115 dp" />
+                    </LinearLayout>
+
+                    <com.google.android.material.slider.Slider
+                        android:id="@+id/slider_max_width"
+                        style="@style/SmpSlider"
+                        android:stepSize="1.0"
+                        android:value="115.0"
+                        android:valueFrom="70.0"
+                        android:valueTo="180.0" />
+
+                    <LinearLayout style="@style/SmpSliderHeader">
+
+                        <TextView
+                            style="@style/SmpSliderTitle"
+                            android:text="Corner Radius" />
+
+                        <TextView
+                            android:id="@+id/value_corner_radius"
+                            style="@style/SmpSliderValue"
+                            android:text="20 dp" />
+                    </LinearLayout>
+
+                    <com.google.android.material.slider.Slider
+                        android:id="@+id/slider_corner_radius"
+                        style="@style/SmpSlider"
+                        android:stepSize="1.0"
+                        android:value="20.0"
+                        android:valueFrom="8.0"
+                        android:valueTo="24.0" />
+
+                    <LinearLayout style="@style/SmpSliderHeader">
+
+                        <TextView
+                            style="@style/SmpSliderTitle"
+                            android:text="Pill Height" />
+
+                        <TextView
+                            android:id="@+id/value_status_bar_height"
+                            style="@style/SmpSliderValue"
+                            android:text="26 dp" />
+                    </LinearLayout>
+
+                    <com.google.android.material.slider.Slider
+                        android:id="@+id/slider_status_bar_height"
+                        style="@style/SmpSlider"
+                        android:stepSize="1.0"
+                        android:value="26.0"
+                        android:valueFrom="20.0"
+                        android:valueTo="34.0" />
+
+                    <LinearLayout style="@style/SmpSliderHeader">
+
+                        <TextView
+                            style="@style/SmpSliderTitle"
+                            android:text="Text &amp; Icon Scale" />
+
+                        <TextView
+                            android:id="@+id/value_status_bar_scale"
+                            style="@style/SmpSliderValue"
+                            android:text="100%" />
+                    </LinearLayout>
+
+                    <com.google.android.material.slider.Slider
+                        android:id="@+id/slider_status_bar_scale"
+                        style="@style/SmpSlider"
+                        android:stepSize="1.0"
+                        android:value="100.0"
+                        android:valueFrom="80.0"
+                        android:valueTo="130.0" />
+                </LinearLayout>
+
+                <!-- Full Top-Bar Options -->
+                <LinearLayout
+                    android:id="@+id/full_bar_options_container"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <View style="@style/SmpDivider" />
+
+                    <LinearLayout style="@style/SmpRow">
+
+                        <LinearLayout style="@style/SmpRowText">
+
+                            <TextView
+                                style="@style/SmpRowTitle"
+                                android:text="Restore Stock Bar When Idle" />
+
+                            <TextView
+                                style="@style/SmpRowSubtitle"
+                                android:text="Show stock status bar when nothing is playing or active" />
+                        </LinearLayout>
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/switch_full_bar_restore_idle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:checked="false" />
+                    </LinearLayout>
+
+                    <View style="@style/SmpDivider" />
+
+                    <LinearLayout
+                        android:id="@+id/row_full_bar_lyrics"
+                        style="@style/SmpRow">
+
+                        <LinearLayout style="@style/SmpRowText">
+
+                            <TextView
+                                style="@style/SmpRowTitle"
+                                android:text="Opposite-Wing Lyrics" />
+
+                            <TextView
+                                android:id="@+id/subtitle_full_bar_lyrics"
+                                style="@style/SmpRowSubtitle"
+                                android:text="Keep track title on the left and stream lyrics on the right" />
+                        </LinearLayout>
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/switch_full_bar_lyrics"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:checked="true" />
+                    </LinearLayout>
+
+                    <View style="@style/SmpDivider" />
+
+                    <LinearLayout style="@style/SmpRow">
+
+                        <LinearLayout style="@style/SmpRowText">
+
+                            <TextView
+                                style="@style/SmpRowTitle"
+                                android:text="Bottom Progress Line" />
+
+                            <TextView
+                                style="@style/SmpRowSubtitle"
+                                android:text="Trace playback progress along the bottom edge of the bar" />
+                        </LinearLayout>
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/switch_full_bar_progress"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:checked="true" />
+                    </LinearLayout>
+
+                    <View style="@style/SmpDivider" />
+
+                    <LinearLayout style="@style/SmpRow">
+
+                        <LinearLayout style="@style/SmpRowText">
+
+                            <TextView
+                                style="@style/SmpRowTitle"
+                                android:text="Built-In Clock &amp; Battery" />
+
+                            <TextView
+                                style="@style/SmpRowSubtitle"
+                                android:text="Show time and battery percentage inside the right wing" />
+                        </LinearLayout>
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/switch_full_bar_system_info"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:checked="true" />
+                    </LinearLayout>
+
+                    <View style="@style/SmpDivider" />
+
+                    <LinearLayout style="@style/SmpRow">
+
+                        <LinearLayout style="@style/SmpRowText">
+
+                            <TextView
+                                style="@style/SmpRowTitle"
+                                android:text="Stack Switcher Dots" />
+
+                            <TextView
+                                style="@style/SmpRowSubtitle"
+                                android:text="Tap dots to cycle through active media and live activities" />
+                        </LinearLayout>
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/switch_full_bar_stack_dots"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:checked="true" />
+                    </LinearLayout>
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Content Card -->
+        <com.google.android.material.card.MaterialCardView style="@style/SmpCard">
+
+            <LinearLayout style="@style/SmpCardBody">
+
+                <TextView
+                    style="@style/SmpSectionHeader"
+                    android:text="Content" />
+
+                <LinearLayout style="@style/SmpRow">
+
+                    <LinearLayout style="@style/SmpRowText">
+
+                        <TextView
+                            style="@style/SmpRowTitle"
+                            android:text="Show Album Art" />
+
+                        <TextView
+                            style="@style/SmpRowSubtitle"
+                            android:text="Display circular cover thumbnail in the status bar" />
+                    </LinearLayout>
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/switch_show_art"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:checked="true" />
+                </LinearLayout>
+
+                <View style="@style/SmpDivider" />
+
+                <LinearLayout style="@style/SmpRow">
+
+                    <LinearLayout style="@style/SmpRowText">
+
+                        <TextView
+                            style="@style/SmpRowTitle"
+                            android:text="Show Marquee Title" />
+
+                        <TextView
+                            style="@style/SmpRowSubtitle"
+                            android:text="Scroll long track titles and lyric lines smoothly" />
+                    </LinearLayout>
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/switch_show_marquee"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:checked="true" />
+                </LinearLayout>
+
+                <View style="@style/SmpDivider" />
+
+                <LinearLayout style="@style/SmpRow">
+
+                    <LinearLayout style="@style/SmpRowText">
+
+                        <TextView
+                            style="@style/SmpRowTitle"
+                            android:text="Show Synced Lyrics" />
+
+                        <TextView
+                            style="@style/SmpRowSubtitle"
+                            android:text="Fetch live LRCLIB lyrics for the status bar and expanded card" />
+                    </LinearLayout>
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/switch_show_synced_lyrics"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:checked="true" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Lockscreen Now Bar Card -->
+        <com.google.android.material.card.MaterialCardView
+            style="@style/SmpCard"
+            android:layout_marginBottom="0dp">
+
+            <LinearLayout style="@style/SmpCardBody">
+
+                <TextView
+                    style="@style/SmpSectionHeader"
+                    android:text="Lockscreen Now Bar" />
+
+                <LinearLayout style="@style/SmpRow">
+
+                    <LinearLayout style="@style/SmpRowText">
+
+                        <TextView
+                            style="@style/SmpRowTitle"
+                            android:text="Show on Lockscreen" />
+
+                        <TextView
+                            style="@style/SmpRowSubtitle"
+                            android:text="Display frosted glass capsule at the bottom of the lockscreen" />
+                    </LinearLayout>
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/switch_lockscreen_pill"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:checked="true" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/lockscreen_options_container"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <View style="@style/SmpDivider" />
+
+                    <LinearLayout style="@style/SmpSliderHeader">
+
+                        <TextView
+                            style="@style/SmpSliderTitle"
+                            android:text="Bottom Offset" />
+
+                        <TextView
+                            android:id="@+id/value_lockscreen_offset"
+                            style="@style/SmpSliderValue"
+                            android:text="36 dp" />
+                    </LinearLayout>
+
+                    <com.google.android.material.slider.Slider
+                        android:id="@+id/slider_lockscreen_offset"
+                        style="@style/SmpSlider"
+                        android:stepSize="1.0"
+                        android:value="36.0"
+                        android:valueFrom="16.0"
+                        android:valueTo="96.0" />
+
+                    <LinearLayout style="@style/SmpSliderHeader">
+
+                        <TextView
+                            style="@style/SmpSliderTitle"
+                            android:text="Max Width" />
+
+                        <TextView
+                            android:id="@+id/value_lockscreen_max_width"
+                            style="@style/SmpSliderValue"
+                            android:text="220 dp" />
+                    </LinearLayout>
+
+                    <com.google.android.material.slider.Slider
+                        android:id="@+id/slider_lockscreen_max_width"
+                        style="@style/SmpSlider"
+                        android:stepSize="1.0"
+                        android:value="220.0"
+                        android:valueFrom="160.0"
+                        android:valueTo="280.0" />
+
+                    <LinearLayout style="@style/SmpSliderHeader">
+
+                        <TextView
+                            style="@style/SmpSliderTitle"
+                            android:text="Height" />
+
+                        <TextView
+                            android:id="@+id/value_lockscreen_height"
+                            style="@style/SmpSliderValue"
+                            android:text="38 dp" />
+                    </LinearLayout>
+
+                    <com.google.android.material.slider.Slider
+                        android:id="@+id/slider_lockscreen_height"
+                        style="@style/SmpSlider"
+                        android:stepSize="1.0"
+                        android:value="38.0"
+                        android:valueFrom="32.0"
+                        android:valueTo="52.0" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+    </LinearLayout>
+</ScrollView>

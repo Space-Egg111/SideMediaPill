@@ -1,0 +1,193 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.SideMediaPill" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/smp_primary</item>
+        <item name="colorOnPrimary">@color/smp_on_primary</item>
+        <item name="colorPrimaryContainer">@color/smp_primary_container</item>
+        <item name="colorOnPrimaryContainer">@color/smp_on_primary_container</item>
+        <item name="colorSecondary">@color/smp_primary</item>
+        <item name="colorOnSecondary">@color/smp_on_primary</item>
+        <item name="colorSecondaryContainer">@color/smp_primary_container</item>
+        <item name="colorOnSecondaryContainer">@color/smp_on_primary_container</item>
+        <item name="colorSurface">@color/smp_surface</item>
+        <item name="colorOnSurface">@color/smp_text_primary</item>
+        <item name="colorSurfaceVariant">@color/smp_surface_variant</item>
+        <item name="colorOnSurfaceVariant">@color/smp_text_secondary</item>
+        <item name="colorSurfaceContainer">@color/smp_surface</item>
+        <item name="colorSurfaceContainerHigh">@color/smp_surface_variant</item>
+        <item name="colorSurfaceContainerHighest">@color/smp_surface_variant</item>
+        <item name="colorOutline">@color/smp_outline</item>
+        <item name="colorOutlineVariant">@color/smp_divider</item>
+        <item name="android:windowBackground">@color/smp_background</item>
+        <item name="android:colorBackground">@color/smp_background</item>
+    </style>
+
+    <style name="SmpPageScroll">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:clipToPadding">false</item>
+        <item name="android:overScrollMode">ifContentScrolls</item>
+        <item name="android:scrollbars">none</item>
+    </style>
+
+    <style name="SmpPageContainer">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingEnd">16dp</item>
+        <item name="android:paddingTop">8dp</item>
+        <item name="android:paddingBottom">24dp</item>
+    </style>
+
+    <style name="SmpCard" parent="Widget.Material3.CardView.Outlined">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginBottom">12dp</item>
+        <item name="cardBackgroundColor">@color/smp_surface</item>
+        <item name="cardCornerRadius">20dp</item>
+        <item name="cardElevation">0dp</item>
+        <item name="strokeColor">@color/smp_outline</item>
+        <item name="strokeWidth">1dp</item>
+    </style>
+
+    <style name="SmpCardBody">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:paddingStart">18dp</item>
+        <item name="android:paddingEnd">18dp</item>
+        <item name="android:paddingTop">14dp</item>
+        <item name="android:paddingBottom">14dp</item>
+    </style>
+
+    <style name="SmpSectionHeader">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginBottom">4dp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:letterSpacing">0.03</item>
+        <item name="android:textColor">@color/smp_primary</item>
+        <item name="android:textSize">12sp</item>
+    </style>
+
+    <style name="SmpSectionSubheader">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">2dp</item>
+        <item name="android:layout_marginBottom">4dp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textColor">@color/smp_text_secondary</item>
+        <item name="android:textSize">12sp</item>
+    </style>
+
+    <style name="SmpRow">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:paddingTop">7dp</item>
+        <item name="android:paddingBottom">7dp</item>
+    </style>
+
+    <style name="SmpRowText">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_marginEnd">14dp</item>
+        <item name="android:orientation">vertical</item>
+    </style>
+
+    <style name="SmpRowTitle">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textColor">@color/smp_text_primary</item>
+        <item name="android:textSize">15sp</item>
+    </style>
+
+    <style name="SmpRowSubtitle">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">2dp</item>
+        <item name="android:lineSpacingExtra">1.5dp</item>
+        <item name="android:textColor">@color/smp_text_secondary</item>
+        <item name="android:textSize">12sp</item>
+    </style>
+
+    <style name="SmpSliderHeader">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">6dp</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:orientation">horizontal</item>
+    </style>
+
+    <style name="SmpSliderTitle">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_marginEnd">12dp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textColor">@color/smp_text_primary</item>
+        <item name="android:textSize">14.5sp</item>
+    </style>
+
+    <style name="SmpSliderValue">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:fontFeatureSettings">tnum</item>
+        <item name="android:textColor">@color/smp_primary</item>
+        <item name="android:textSize">13sp</item>
+    </style>
+
+    <style name="SmpSlider" parent="Widget.Material3.Slider">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="labelBehavior">gone</item>
+    </style>
+
+    <style name="SmpDivider">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">1dp</item>
+        <item name="android:layout_marginTop">6dp</item>
+        <item name="android:layout_marginBottom">6dp</item>
+        <item name="android:background">@color/smp_divider</item>
+    </style>
+
+    <style name="SmpChip" parent="Widget.Material3.Chip.Filter">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">@color/smp_chip_text</item>
+        <item name="android:textSize">13sp</item>
+        <item name="checkedIconTint">@color/smp_primary</item>
+        <item name="chipBackgroundColor">@color/smp_chip_bg</item>
+        <item name="chipStrokeColor">@color/smp_chip_stroke</item>
+        <item name="chipStrokeWidth">1dp</item>
+        <item name="ensureMinTouchTargetSize">false</item>
+        <item name="chipMinHeight">38dp</item>
+    </style>
+
+    <style name="SmpToggleButton" parent="Widget.Material3.Button.OutlinedButton">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:minHeight">40dp</item>
+        <item name="android:paddingStart">8dp</item>
+        <item name="android:paddingEnd">8dp</item>
+        <item name="android:textColor">@color/smp_toggle_btn_text</item>
+        <item name="android:textSize">12.5sp</item>
+        <item name="backgroundTint">@color/smp_toggle_btn_bg</item>
+        <item name="strokeColor">@color/smp_toggle_btn_stroke</item>
+        <item name="strokeWidth">1dp</item>
+    </style>
+
+    <style name="SmpNavActiveIndicator" parent="Widget.Material3.BottomNavigationView.ActiveIndicator">
+        <item name="android:color">@color/smp_primary_container</item>
+    </style>
+</resources>

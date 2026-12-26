@@ -96,6 +96,11 @@ class FullTopBarController private constructor(
 
     private val savedStockChildState = WeakHashMap<View, Pair<Float, Int>>()
     private var stockHidden = false
+    private var savedClipToPadding: Boolean? = null
+    private var lastBarPadL = -1
+    private var lastBarPadT = -1
+    private var lastBarPadR = -1
+    private var lastBarPadB = -1
 
     private var currentFillColor: Int = defaultIdleFillColor()
     private var currentBorderColor: Int = 0xFFFFFFFF.toInt()
@@ -121,11 +126,22 @@ class FullTopBarController private constructor(
     }
 
     private val barLayoutListener = View.OnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
-        if (r - l != or - ol || b - t != ob - ot) {
+        val sizeChanged = r - l != or - ol || b - t != ob - ot
+        val paddingChanged = statusBarView.paddingLeft != lastBarPadL ||
+            statusBarView.paddingTop != lastBarPadT ||
+            statusBarView.paddingRight != lastBarPadR ||
+            statusBarView.paddingBottom != lastBarPadB
+        if (sizeChanged || paddingChanged) {
             applyCutoutLayout()
         }
         if (stockHidden) {
             enforceStockChildrenHidden()
+        }
+    }
+
+    private val overlayLayoutListener = View.OnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
+        if (l != ol || t != ot || r != or || b != ob) {
+            applyCutoutLayout()
         }
     }
 
@@ -172,6 +188,7 @@ class FullTopBarController private constructor(
         stackDotsView.setOnClickListener { cycleToNextActivity() }
 
         statusBarView.addOnLayoutChangeListener(barLayoutListener)
+        overlayRoot.addOnLayoutChangeListener(overlayLayoutListener)
         overlayRoot.setOnApplyWindowInsetsListener { v, insets ->
             val res = v.onApplyWindowInsets(insets)
             applyCutoutLayout()
@@ -329,7 +346,7 @@ class FullTopBarController private constructor(
         if (settings.statusBarMode != PillPreferences.STATUS_BAR_MODE_FULL_BAR) return
         val existing = commandCenter
         if (existing != null && existing.isShowing) {
-            existing.dismiss()
+            existing.dismiss(fromAutoDismiss = true)
         }
     }
 
@@ -424,7 +441,7 @@ class FullTopBarController private constructor(
             commandCenter?.dismissImmediate()
             commandCenter = null
         } else if (settings.statusBarMode != PillPreferences.STATUS_BAR_MODE_FULL_BAR) {
-            commandCenter?.dismiss()
+            commandCenter?.dismiss(fromAutoDismiss = true)
         }
     }
 
@@ -719,8 +736,44 @@ class FullTopBarController private constructor(
         val barW = statusBarView.width
         if (barH <= 0 || barW <= 0) return
 
-        val horizMargin = dp(6)
-        val capsuleH = (barH - dp(10)).coerceIn(dp(26), dp(38))
+        val padL = statusBarView.paddingLeft
+        val padT = statusBarView.paddingTop
+        val padR = statusBarView.paddingRight
+        val padB = statusBarView.paddingBottom
+        lastBarPadL = padL
+        lastBarPadT = padT
+        lastBarPadR = padR
+        lastBarPadB = padB
+
+        val hasBarPadding = padL != 0 || padT != 0 || padR != 0 || padB != 0
+        if (isBarVisible && hasBarPadding) {
+            if (savedClipToPadding == null) {
+                savedClipToPadding = statusBarView.clipToPadding
+            }
+            if (statusBarView.clipToPadding) {
+                statusBarView.clipToPadding = false
+            }
+        }
+
+        // Expand overlayRoot across the full unpadded PhoneStatusBarView so top-only or
+        // asymmetric status bar padding never shifts the capsule off-center.
+        val overlayLp = overlayRoot.layoutParams as? ViewGroup.MarginLayoutParams
+        if (overlayLp != null &&
+            (overlayLp.leftMargin != -padL ||
+                overlayLp.topMargin != -padT ||
+                overlayLp.rightMargin != -padR ||
+                overlayLp.bottomMargin != -padB)
+        ) {
+            overlayLp.leftMargin = -padL
+            overlayLp.topMargin = -padT
+            overlayLp.rightMargin = -padR
+            overlayLp.bottomMargin = -padB
+            overlayRoot.layoutParams = overlayLp
+        }
+
+        val maxSideInset = (barW / 4).coerceAtLeast(0)
+        val horizMargin = maxOf(dp(6), maxOf(padL, padR)).coerceAtMost(maxSideInset)
+        val capsuleH = (barH - dp(10)).coerceIn(dp(26).coerceAtMost(barH), dp(38))
         val metrics = FullBarCutoutHelper.resolveTopCutoutMetrics(
             statusBarView = statusBarView,
             minGapPx = dp(10),
@@ -728,30 +781,51 @@ class FullTopBarController private constructor(
         )
 
         val centerY = metrics.cutoutCenterYPx ?: (barH / 2)
-        val topMargin = (centerY - capsuleH / 2).coerceIn(dp(2), (barH - capsuleH - dp(2)).coerceAtLeast(dp(2)))
+        val maxTopMargin = (barH - capsuleH - dp(2)).coerceAtLeast(0)
+        val minTopMargin = dp(2).coerceAtMost(maxTopMargin)
+        val topMargin = (centerY - capsuleH / 2).coerceIn(minTopMargin, maxTopMargin)
 
         val capsuleLp = capsuleView.layoutParams as? FrameLayout.LayoutParams
-        if (capsuleLp != null) {
+        if (capsuleLp != null &&
+            (capsuleLp.width != ViewGroup.LayoutParams.MATCH_PARENT ||
+                capsuleLp.height != capsuleH ||
+                capsuleLp.leftMargin != horizMargin ||
+                capsuleLp.rightMargin != horizMargin ||
+                capsuleLp.topMargin != topMargin ||
+                capsuleLp.bottomMargin != 0 ||
+                capsuleLp.gravity != Gravity.TOP)
+        ) {
+            capsuleLp.width = ViewGroup.LayoutParams.MATCH_PARENT
             capsuleLp.height = capsuleH
             capsuleLp.leftMargin = horizMargin
             capsuleLp.rightMargin = horizMargin
             capsuleLp.topMargin = topMargin
+            capsuleLp.bottomMargin = 0
             capsuleLp.gravity = Gravity.TOP
             capsuleView.layoutParams = capsuleLp
         }
 
-        val innerPadStart = dp(10)
-        val innerPadEnd = dp(10)
-        capsuleView.setPaddingRelative(innerPadStart, 0, innerPadEnd, 0)
+        val innerPadLeft = dp(10)
+        val innerPadRight = dp(10)
+        if (capsuleView.paddingLeft != innerPadLeft ||
+            capsuleView.paddingTop != 0 ||
+            capsuleView.paddingRight != innerPadRight ||
+            capsuleView.paddingBottom != 0
+        ) {
+            capsuleView.setPadding(innerPadLeft, 0, innerPadRight, 0)
+        }
 
-        val usableW = (barW - horizMargin * 2 - innerPadStart - innerPadEnd).coerceAtLeast(0)
-        val gapStartInInner = (metrics.gapLeftPx - horizMargin - innerPadStart).coerceIn(0, usableW)
-        val gapEndInInner = (metrics.gapRightPx - horizMargin - innerPadStart).coerceIn(gapStartInInner, usableW)
-        val gapW = (gapEndInInner - gapStartInInner).coerceAtLeast(dp(8))
+        val innerLeft = horizMargin + innerPadLeft
+        val usableW = (barW - innerLeft - horizMargin - innerPadRight).coerceAtLeast(0)
+        val rawGapStart = (metrics.gapLeftPx - innerLeft).coerceIn(0, usableW)
+        val rawGapEnd = (metrics.gapRightPx - innerLeft).coerceIn(rawGapStart, usableW)
+        val gapW = (rawGapEnd - rawGapStart).coerceIn(dp(8).coerceAtMost(usableW), usableW)
+        val gapStartInInner = rawGapStart.coerceAtMost((usableW - gapW).coerceAtLeast(0))
 
         val leftLp = leftWing.layoutParams as? LinearLayout.LayoutParams
-        if (leftLp != null && leftLp.width != gapStartInInner) {
+        if (leftLp != null && (leftLp.width != gapStartInInner || leftLp.weight != 0f)) {
             leftLp.width = gapStartInInner
+            leftLp.weight = 0f
             leftWing.layoutParams = leftLp
         }
         if (lastSelectedActivity == null) {
@@ -759,15 +833,17 @@ class FullTopBarController private constructor(
         }
 
         val spacerLp = cutoutSpacer.layoutParams as? LinearLayout.LayoutParams
-        if (spacerLp != null && spacerLp.width != gapW) {
+        if (spacerLp != null && (spacerLp.width != gapW || spacerLp.weight != 0f)) {
             spacerLp.width = gapW
+            spacerLp.weight = 0f
             cutoutSpacer.layoutParams = spacerLp
         }
 
         val rightW = (usableW - gapStartInInner - gapW).coerceAtLeast(0)
         val rightLp = rightWing.layoutParams as? LinearLayout.LayoutParams
-        if (rightLp != null && rightLp.width != rightW) {
+        if (rightLp != null && (rightLp.width != rightW || rightLp.weight != 0f)) {
             rightLp.width = rightW
+            rightLp.weight = 0f
             rightWing.layoutParams = rightLp
         }
 
@@ -803,6 +879,10 @@ class FullTopBarController private constructor(
                 }
             }
             savedStockChildState.clear()
+            savedClipToPadding?.let { prev ->
+                statusBarView.clipToPadding = prev
+                savedClipToPadding = null
+            }
         }
     }
 
@@ -1121,9 +1201,10 @@ class FullTopBarController private constructor(
             )
             val capsule = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
                 gravity = Gravity.CENTER_VERTICAL
                 background = capsuleDrawable
-                setPaddingRelative(dp(10), 0, dp(10), 0)
+                setPadding(dp(10), 0, dp(10), 0)
             }
 
             val leftWing = LinearLayout(ctx).apply {

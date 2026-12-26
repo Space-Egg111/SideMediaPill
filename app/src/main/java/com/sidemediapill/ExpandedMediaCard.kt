@@ -842,10 +842,12 @@ class ExpandedMediaCard(
             )
             glow.alpha = 0.65f + 0.35f * mediaVisibility
         } else {
+            // Intentionally keep the active song's blurred artwork visible behind all panels
+            // (including timers and other live activities) for visual continuity.
             val maxArtAlpha = if (settings.glassMediaCard) 0.28f else 1.0f
-            bgArt.alpha = maxArtAlpha * mediaVisibility
+            bgArt.alpha = maxArtAlpha
             scrim.setBackgroundColor(computeMediaScrimColor())
-            scrim.alpha = mediaVisibility
+            scrim.alpha = 1f
             if (mediaVisibility < 0.99f) {
                 if (nearest != null && nearest.type != LiveActivityManager.ActivityType.MEDIA) {
                     glow.dominantColor = if (settings.dynamicColors) nearest.dominantColor else currentPalette.accent1_400

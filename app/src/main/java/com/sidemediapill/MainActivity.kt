@@ -7,17 +7,24 @@ import android.content.pm.PackageManager
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.transition.AutoTransition
+import android.transition.TransitionManager
 import android.util.TypedValue
 import android.view.View
 import android.view.animation.DecelerateInterpolator
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.google.android.material.chip.ChipGroup
+import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.slider.Slider
 import com.sidemediapill.databinding.ActivityMainBinding
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedService.OnScopeEventListener
@@ -32,6 +39,8 @@ class MainActivity : AppCompatActivity(), App.ServiceStateListener {
     private var remotePrefs: SharedPreferences? = null
     private lateinit var binding: ActivityMainBinding
     private var isBindingUi = false
+    private var isServiceReady = false
+    private var activeTabId = R.id.nav_general
     private var ignoredPackages: MutableSet<String> = HashSet()
     private var ignoredBluetoothDevices: MutableSet<String> = HashSet()
     private val ioExecutor = Executors.newSingleThreadExecutor()
@@ -83,55 +92,22 @@ class MainActivity : AppCompatActivity(), App.ServiceStateListener {
         }
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        activeTabId = savedInstanceState?.getInt(KEY_ACTIVE_TAB, R.id.nav_general) ?: R.id.nav_general
         applySystemBarInsets()
+        setupNavigation()
         setupUiListeners()
         setControlsEnabled(false)
-        animateContentEntrance()
-    }
-
-    /** Staggered fade/slide-in of the settings sections on launch. */
-    private fun animateContentEntrance() {
-        val container = binding.mainContentContainer
-        val count = minOf(container.childCount, 12)
-        for (i in 0 until count) {
-            val child = container.getChildAt(i)
-            child.alpha = 0f
-            child.translationY = dp(10).toFloat()
-            child.animate()
-                .alpha(1f)
-                .translationY(0f)
-                .setStartDelay(28L * i)
-                .setDuration(340L)
-                .setInterpolator(DecelerateInterpolator())
-                .start()
+        showTab(activeTabId, animate = false)
+        if (binding.bottomNav.selectedItemId != activeTabId) {
+            binding.bottomNav.selectedItemId = activeTabId
         }
+        animateInitialCards()
     }
 
-    private fun applySystemBarInsets() {
-        val baseHoriz = dp(18)
-        val baseTop = dp(20)
-        val baseBottom = dp(32)
-        ViewCompat.setOnApplyWindowInsetsListener(binding.mainContentContainer) { view, windowInsets ->
-            val insets = windowInsets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
-            )
-            view.setPadding(
-                baseHoriz + insets.left,
-                baseTop + insets.top,
-                baseHoriz + insets.right,
-                baseBottom + insets.bottom
-            )
-            windowInsets
-        }
-        ViewCompat.requestApplyInsets(binding.mainContentContainer)
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(KEY_ACTIVE_TAB, activeTabId)
     }
-
-    private fun dp(value: Int): Int =
-        TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP,
-            value.toFloat(),
-            resources.displayMetrics
-        ).roundToInt()
 
     override fun onStart() {
         super.onStart()
@@ -151,7 +127,6 @@ class MainActivity : AppCompatActivity(), App.ServiceStateListener {
     override fun onServiceStateChanged(service: XposedService?) {
         mService = service
         runOnUiThread {
-            updateStatusCard(service)
             if (service != null) {
                 remotePrefs = service.getRemotePreferences(PillPreferences.PREFS_NAME)
                 bindPreferences(remotePrefs)
@@ -160,280 +135,450 @@ class MainActivity : AppCompatActivity(), App.ServiceStateListener {
                 remotePrefs = null
                 setControlsEnabled(false)
             }
+            updateStatusCard(service)
+        }
+    }
+
+    private fun applySystemBarInsets() {
+        val headerStart = dp(20)
+        val headerTop = dp(14)
+        val headerEnd = dp(16)
+        val headerBottom = dp(10)
+
+        ViewCompat.setOnApplyWindowInsetsListener(binding.headerBar) { view, windowInsets ->
+            val insets = windowInsets.getInsets(
+                WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            view.setPadding(
+                headerStart + insets.left,
+                headerTop + insets.top,
+                headerEnd + insets.right,
+                headerBottom
+            )
+            windowInsets
+        }
+
+        ViewCompat.setOnApplyWindowInsetsListener(binding.pagesContainer) { view, windowInsets ->
+            val insets = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            view.setPadding(insets.left, 0, insets.right, 0)
+            windowInsets
+        }
+
+        ViewCompat.setOnApplyWindowInsetsListener(binding.bottomNav) { view, windowInsets ->
+            val insets = windowInsets.getInsets(
+                WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            view.setPadding(insets.left, 0, insets.right, insets.bottom)
+            windowInsets
+        }
+
+        ViewCompat.requestApplyInsets(binding.rootContainer)
+    }
+
+    private fun setupNavigation() {
+        binding.bottomNav.setOnItemSelectedListener { item ->
+            if (item.itemId != activeTabId) {
+                HapticHelper.contextClick(binding.bottomNav)
+                showTab(item.itemId, animate = true)
+            }
+            true
+        }
+
+        binding.headerStatusPill.setOnClickListener {
+            HapticHelper.contextClick(binding.headerStatusPill)
+            if (activeTabId != R.id.nav_general) {
+                binding.bottomNav.selectedItemId = R.id.nav_general
+            }
+        }
+    }
+
+    private fun showTab(tabId: Int, animate: Boolean) {
+        activeTabId = tabId
+        val pages = listOf(
+            R.id.nav_general to binding.pageGeneral.root,
+            R.id.nav_appearance to binding.pageAppearance.root,
+            R.id.nav_behavior to binding.pageBehavior.root,
+            R.id.nav_activities to binding.pageActivities.root
+        )
+
+        binding.headerSubtitle.setText(
+            when (tabId) {
+                R.id.nav_appearance -> R.string.subtitle_appearance
+                R.id.nav_behavior -> R.string.subtitle_behavior
+                R.id.nav_activities -> R.string.subtitle_activities
+                else -> R.string.subtitle_general
+            }
+        )
+
+        for ((id, view) in pages) {
+            view.animate().cancel()
+            if (id == tabId) {
+                view.visibility = View.VISIBLE
+                if (animate) {
+                    view.alpha = 0f
+                    view.translationY = dp(8).toFloat()
+                    view.animate()
+                        .alpha(1f)
+                        .translationY(0f)
+                        .setDuration(190L)
+                        .setInterpolator(DecelerateInterpolator())
+                        .start()
+                } else {
+                    view.alpha = 1f
+                    view.translationY = 0f
+                }
+            } else {
+                view.visibility = View.GONE
+                view.alpha = 1f
+                view.translationY = 0f
+            }
+        }
+    }
+
+    private fun animateInitialCards() {
+        val container = when (activeTabId) {
+            R.id.nav_appearance -> binding.pageAppearance.containerAppearance
+            R.id.nav_behavior -> binding.pageBehavior.containerBehavior
+            R.id.nav_activities -> binding.pageActivities.containerActivities
+            else -> binding.pageGeneral.containerGeneral
+        }
+        val count = minOf(container.childCount, 8)
+        for (i in 0 until count) {
+            val child = container.getChildAt(i)
+            child.alpha = 0f
+            child.translationY = dp(10).toFloat()
+            child.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setStartDelay(32L * i)
+                .setDuration(280L)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
         }
     }
 
     private fun updateStatusCard(service: XposedService?) {
-        val dot = GradientDrawable().apply { shape = GradientDrawable.OVAL }
+        val general = binding.pageGeneral
         if (service == null) {
-            dot.setColor(ContextCompat.getColor(this, R.color.smp_inactive_amber))
-            binding.statusDot.background = dot
-            binding.statusTitle.text = "LSPosed Inactive"
-            binding.statusSubtitle.text =
+            general.statusTitle.text = "LSPosed Inactive"
+            general.statusSubtitle.text =
                 "Enable SideMediaPill in LSPosed Manager for com.android.systemui"
-            binding.btnRequestScope.visibility = View.GONE
+            general.btnRequestScope.visibility = View.GONE
+            applyStatusAppearance(
+                dotColorRes = R.color.smp_inactive_amber,
+                pillBgRes = R.color.smp_inactive_amber_bg,
+                pillText = getString(R.string.status_inactive_short)
+            )
             return
         }
 
         val scope = service.scope
         val hasSystemUiScope = scope.contains(ModuleMain.SYSTEM_UI_PACKAGE)
         val hookedSystemUi = if (service.apiVersion >= 102) {
-            service.runningTargets.any {
-                it.processName == ModuleMain.SYSTEM_UI_PACKAGE
-            }
+            service.runningTargets.any { it.processName == ModuleMain.SYSTEM_UI_PACKAGE }
         } else {
             hasSystemUiScope
         }
 
-        if (hasSystemUiScope && hookedSystemUi) {
-            dot.setColor(ContextCompat.getColor(this, R.color.smp_active_green))
-            binding.statusTitle.text = "Active in SystemUI"
-            binding.statusSubtitle.text =
-                "${service.frameworkName} ${service.frameworkVersion} · Scope: com.android.systemui"
-            binding.btnRequestScope.visibility = View.GONE
-        } else if (hasSystemUiScope) {
-            dot.setColor(ContextCompat.getColor(this, R.color.smp_inactive_amber))
-            binding.statusTitle.text = "Scoped — Restart SystemUI"
-            binding.statusSubtitle.text =
-                "${service.frameworkName} ${service.frameworkVersion} · SystemUI not yet hooked"
-            binding.btnRequestScope.visibility = View.GONE
-        } else {
-            dot.setColor(ContextCompat.getColor(this, R.color.smp_inactive_amber))
-            binding.statusTitle.text = "SystemUI Scope Missing"
-            binding.statusSubtitle.text = "Grant com.android.systemui scope to activate module"
-            binding.btnRequestScope.visibility = View.VISIBLE
+        when {
+            hasSystemUiScope && hookedSystemUi -> {
+                val isPaused = !general.switchEnablePill.isChecked
+                general.statusTitle.text = "Active in SystemUI"
+                general.statusSubtitle.text =
+                    "${service.frameworkName} ${service.frameworkVersion} · Scope: com.android.systemui"
+                general.btnRequestScope.visibility = View.GONE
+                if (isPaused) {
+                    applyStatusAppearance(
+                        dotColorRes = R.color.smp_inactive_amber,
+                        pillBgRes = R.color.smp_inactive_amber_bg,
+                        pillText = "Paused"
+                    )
+                } else {
+                    applyStatusAppearance(
+                        dotColorRes = R.color.smp_active_green,
+                        pillBgRes = R.color.smp_active_green_bg,
+                        pillText = getString(R.string.status_active_short)
+                    )
+                }
+            }
+
+            hasSystemUiScope -> {
+                general.statusTitle.text = "Scoped — Restart SystemUI"
+                general.statusSubtitle.text =
+                    "${service.frameworkName} ${service.frameworkVersion} · SystemUI not yet hooked"
+                general.btnRequestScope.visibility = View.GONE
+                applyStatusAppearance(
+                    dotColorRes = R.color.smp_inactive_amber,
+                    pillBgRes = R.color.smp_inactive_amber_bg,
+                    pillText = getString(R.string.status_scoped_short)
+                )
+            }
+
+            else -> {
+                general.statusTitle.text = "SystemUI Scope Missing"
+                general.statusSubtitle.text = "Grant com.android.systemui scope to activate module"
+                general.btnRequestScope.visibility = View.VISIBLE
+                applyStatusAppearance(
+                    dotColorRes = R.color.smp_inactive_amber,
+                    pillBgRes = R.color.smp_inactive_amber_bg,
+                    pillText = "No Scope"
+                )
+            }
         }
-        binding.statusDot.background = dot
+    }
+
+    private fun applyStatusAppearance(dotColorRes: Int, pillBgRes: Int, pillText: String) {
+        val dotColor = ContextCompat.getColor(this, dotColorRes)
+        val pillBgColor = ContextCompat.getColor(this, pillBgRes)
+
+        binding.pageGeneral.statusDot.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(dotColor)
+        }
+        binding.headerStatusDot.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(dotColor)
+        }
+        binding.headerStatusPill.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(999).toFloat()
+            setColor(pillBgColor)
+            setStroke(dp(1), ColorUtils.setAlphaComponent(dotColor, 72))
+        }
+        binding.headerStatusText.text = pillText
+        binding.headerStatusText.setTextColor(dotColor)
     }
 
     private fun bindPreferences(prefs: SharedPreferences?) {
         val snap = if (prefs != null) PillPreferences.readSnapshot(prefs) else PillPreferences.Snapshot()
+        val general = binding.pageGeneral
+        val appearance = binding.pageAppearance
+        val behavior = binding.pageBehavior
+        val activities = binding.pageActivities
+
         isBindingUi = true
         try {
-            binding.switchEnablePill.isChecked = snap.enabled
-            binding.switchShowArt.isChecked = snap.showAlbumArt
-            binding.switchShowMarquee.isChecked = snap.showMarqueeTitle
-            binding.switchShowSyncedLyrics.isChecked = snap.showSyncedLyrics
-            binding.switchAbsorbSystemChips.isChecked = snap.absorbSystemChips
+            // General
+            general.switchEnablePill.isChecked = snap.enabled
+            val isFullBar = snap.statusBarMode == PillPreferences.STATUS_BAR_MODE_FULL_BAR
+            general.chipsStatusBarMode.check(
+                if (isFullBar) R.id.chip_mode_full_bar else R.id.chip_mode_compact_pill
+            )
+            general.switchAbsorbSystemChips.isChecked = snap.absorbSystemChips
+            setIntSlider(general.sliderMaxWidth, general.valueMaxWidth, snap.maxWidthDp) { "$it dp" }
+            setIntSlider(general.sliderCornerRadius, general.valueCornerRadius, snap.cornerRadiusDp) { "$it dp" }
+            setIntSlider(general.sliderStatusBarHeight, general.valueStatusBarHeight, snap.statusBarPillHeightDp) { "$it dp" }
+            setIntSlider(general.sliderStatusBarScale, general.valueStatusBarScale, snap.statusBarPillScalePct) { "$it%" }
+
+            general.switchFullBarRestoreIdle.isChecked = snap.fullBarRestoreWhenIdle
+            general.switchFullBarLyrics.isChecked = snap.fullBarShowLyrics
+            general.switchFullBarProgress.isChecked = snap.fullBarShowProgress
+            general.switchFullBarSystemInfo.isChecked = snap.fullBarShowSystemInfo
+            general.switchFullBarStackDots.isChecked = snap.fullBarShowStackDots
+
+            general.switchShowArt.isChecked = snap.showAlbumArt
+            general.switchShowMarquee.isChecked = snap.showMarqueeTitle
+            general.switchShowSyncedLyrics.isChecked = snap.showSyncedLyrics
+
+            general.switchLockscreenPill.isChecked = snap.lockscreenPillEnabled
+            setIntSlider(general.sliderLockscreenOffset, general.valueLockscreenOffset, snap.lockscreenBottomOffsetDp) { "$it dp" }
+            setIntSlider(general.sliderLockscreenMaxWidth, general.valueLockscreenMaxWidth, snap.lockscreenPillMaxWidthDp) { "$it dp" }
+            setIntSlider(general.sliderLockscreenHeight, general.valueLockscreenHeight, snap.lockscreenPillHeightDp) { "$it dp" }
+
+            // Appearance
+            appearance.switchDynamicColors.isChecked = snap.dynamicColors
+            appearance.chipsBackdropStyle.check(
+                when (snap.cardBackdropStyle) {
+                    PillPreferences.BACKDROP_AMBIENT_PULSE -> R.id.chip_backdrop_ambient_pulse
+                    PillPreferences.BACKDROP_VINYL_ART -> R.id.chip_backdrop_vinyl_art
+                    PillPreferences.BACKDROP_SOLID_DARK -> R.id.chip_backdrop_solid_dark
+                    PillPreferences.BACKDROP_AURORA_DRIFT -> R.id.chip_backdrop_aurora_drift
+                    else -> R.id.chip_backdrop_ken_burns
+                }
+            )
+            setIntSlider(appearance.sliderExpandedArtworkSize, appearance.valueExpandedArtworkSize, snap.expandedArtworkSizeDp) { "$it dp" }
+
+            appearance.chipsProgressStyle.check(
+                when (snap.progressBarStyle) {
+                    PillPreferences.PROGRESS_DOUBLE_WAVE -> R.id.chip_progress_double
+                    PillPreferences.PROGRESS_EQUALIZER_BARS -> R.id.chip_progress_equalizer
+                    PillPreferences.PROGRESS_CLASSIC_PILL -> R.id.chip_progress_classic
+                    PillPreferences.PROGRESS_COMET_TRAIL -> R.id.chip_progress_comet
+                    else -> R.id.chip_progress_squiggly
+                }
+            )
+            val steppedSpeed = ((snap.waveSpeed * 10f).roundToInt() / 10f)
+                .coerceIn(PillPreferences.MIN_WAVE_SPEED, PillPreferences.MAX_WAVE_SPEED)
+            appearance.sliderWaveSpeed.value = steppedSpeed
+            appearance.valueWaveSpeed.text = String.format(Locale.US, "%.1fx", steppedSpeed)
+
+            setIntSlider(appearance.sliderGlassBlur, appearance.valueGlassBlur, snap.glassBlurRadiusPx) { "$it px" }
+            setIntSlider(appearance.sliderM3Tint, appearance.valueM3Tint, snap.m3TintStrength) { "$it%" }
+            appearance.switchGlassMediaCard.isChecked = snap.glassMediaCard
+
+            // Behavior
+            behavior.toggleSwipeAction.check(
+                when (snap.swipeAction) {
+                    PillPreferences.SWIPE_PLAY_PAUSE -> R.id.btn_swipe_play_pause
+                    PillPreferences.SWIPE_DISABLED -> R.id.btn_swipe_disabled
+                    else -> R.id.btn_swipe_skip
+                }
+            )
+            behavior.switchDoubleTapPlayPause.isChecked = snap.doubleTapPlayPause
+            behavior.switchVolumeSwipeGesture.isChecked = snap.volumeSwipeGesture
+            behavior.switchHapticFeedback.isChecked = snap.hapticFeedback
+
+            behavior.switchAutoExpandEnabled.isChecked = snap.autoExpandEnabled
+            behavior.chipsAutoExpandStyle.check(
+                when (snap.autoExpandStyle) {
+                    PillPreferences.AUTO_EXPAND_NONE -> R.id.chip_auto_expand_none
+                    PillPreferences.AUTO_EXPAND_FULL -> R.id.chip_auto_expand_full
+                    else -> R.id.chip_auto_expand_inline
+                }
+            )
+            val steppedDuration = ((snap.autoExpandDurationSec * 2f).roundToInt() / 2f)
+                .coerceIn(
+                    PillPreferences.MIN_AUTO_EXPAND_DURATION_SEC,
+                    PillPreferences.MAX_AUTO_EXPAND_DURATION_SEC
+                )
+            behavior.sliderAutoExpandDuration.value = steppedDuration
+            behavior.valueAutoExpandDuration.text = String.format(Locale.US, "%.1fs", steppedDuration)
+            behavior.switchAutoExpandTrack.isChecked = snap.autoExpandTrackChange
+            behavior.switchAutoExpandBluetooth.isChecked = snap.autoExpandBluetooth
+            behavior.switchAutoExpandCharging.isChecked = snap.autoExpandCharging
+            behavior.switchAutoExpandTimerNav.isChecked = snap.autoExpandTimerNav
+
+            // Activities
+            activities.switchCatTimers.isChecked = snap.categoryTimers
+            activities.switchCatNavigation.isChecked = snap.categoryNavigation
+            activities.switchCatLiveUpdates.isChecked = snap.categoryLiveUpdates
+            activities.switchCatCalls.isChecked = snap.categoryCalls
+            activities.switchCatDownloadsRecordings.isChecked = snap.categoryDownloadsRecordings
             ignoredPackages = snap.ignoredPackages.toMutableSet()
             updateIgnoredAppsSummary()
 
-            binding.sliderMaxWidth.value = snap.maxWidthDp.toFloat()
-            binding.valueMaxWidth.text = "${snap.maxWidthDp} dp"
-
-            binding.sliderCornerRadius.value = snap.cornerRadiusDp.toFloat()
-            binding.valueCornerRadius.text = "${snap.cornerRadiusDp} dp"
-
-            binding.sliderStatusBarHeight.value = snap.statusBarPillHeightDp.toFloat()
-            binding.valueStatusBarHeight.text = "${snap.statusBarPillHeightDp} dp"
-
-            binding.sliderStatusBarScale.value = snap.statusBarPillScalePct.toFloat()
-            binding.valueStatusBarScale.text = "${snap.statusBarPillScalePct}%"
-
-            val checkedButtonId = when (snap.swipeAction) {
-                PillPreferences.SWIPE_PLAY_PAUSE -> R.id.btn_swipe_play_pause
-                PillPreferences.SWIPE_DISABLED -> R.id.btn_swipe_disabled
-                else -> R.id.btn_swipe_skip
-            }
-            binding.toggleSwipeAction.check(checkedButtonId)
-
-            binding.switchDynamicColors.isChecked = snap.dynamicColors
-
-            val backdropChipId = when (snap.cardBackdropStyle) {
-                PillPreferences.BACKDROP_AMBIENT_PULSE -> R.id.chip_backdrop_ambient_pulse
-                PillPreferences.BACKDROP_VINYL_ART -> R.id.chip_backdrop_vinyl_art
-                PillPreferences.BACKDROP_SOLID_DARK -> R.id.chip_backdrop_solid_dark
-            PillPreferences.BACKDROP_AURORA_DRIFT -> R.id.chip_backdrop_aurora_drift
-                else -> R.id.chip_backdrop_ken_burns
-            }
-            binding.chipsBackdropStyle.check(backdropChipId)
-
-            val progressChipId = when (snap.progressBarStyle) {
-                PillPreferences.PROGRESS_DOUBLE_WAVE -> R.id.chip_progress_double
-                PillPreferences.PROGRESS_EQUALIZER_BARS -> R.id.chip_progress_equalizer
-                PillPreferences.PROGRESS_CLASSIC_PILL -> R.id.chip_progress_classic
-                PillPreferences.PROGRESS_COMET_TRAIL -> R.id.chip_progress_comet
-                else -> R.id.chip_progress_squiggly
-            }
-            binding.chipsProgressStyle.check(progressChipId)
-
-            val steppedSpeed = ((snap.waveSpeed * 10f).roundToInt() / 10f)
-                .coerceIn(PillPreferences.MIN_WAVE_SPEED, PillPreferences.MAX_WAVE_SPEED)
-            binding.sliderWaveSpeed.value = steppedSpeed
-            binding.valueWaveSpeed.text = String.format(Locale.US, "%.1fx", steppedSpeed)
-
-            binding.sliderGlassBlur.value = snap.glassBlurRadiusPx.toFloat()
-            binding.valueGlassBlur.text = "${snap.glassBlurRadiusPx} px"
-
-            binding.sliderM3Tint.value = snap.m3TintStrength.toFloat()
-            binding.valueM3Tint.text = "${snap.m3TintStrength}%"
-
-            binding.switchGlassMediaCard.isChecked = snap.glassMediaCard
-
-            binding.switchLockscreenPill.isChecked = snap.lockscreenPillEnabled
-            binding.sliderLockscreenOffset.value = snap.lockscreenBottomOffsetDp.toFloat()
-            binding.valueLockscreenOffset.text = "${snap.lockscreenBottomOffsetDp} dp"
-            binding.sliderLockscreenMaxWidth.value = snap.lockscreenPillMaxWidthDp.toFloat()
-            binding.valueLockscreenMaxWidth.text = "${snap.lockscreenPillMaxWidthDp} dp"
-            binding.sliderLockscreenHeight.value = snap.lockscreenPillHeightDp.toFloat()
-            binding.valueLockscreenHeight.text = "${snap.lockscreenPillHeightDp} dp"
-            binding.switchCatTimers.isChecked = snap.categoryTimers
-            binding.switchCatNavigation.isChecked = snap.categoryNavigation
-            binding.switchCatLiveUpdates.isChecked = snap.categoryLiveUpdates
-            binding.switchCatCalls.isChecked = snap.categoryCalls
-            binding.switchCatDownloadsRecordings.isChecked = snap.categoryDownloadsRecordings
-            binding.switchHapticFeedback.isChecked = snap.hapticFeedback
-            binding.switchHwFlashlight.isChecked = snap.hwFlashlightEnabled
-            binding.switchHwBluetooth.isChecked = snap.hwBluetoothEnabled
-            binding.switchHwCharging.isChecked = snap.hwChargingEnabled
-            binding.switchHwHotspot.isChecked = snap.hwHotspotEnabled
-
-            binding.switchDoubleTapPlayPause.isChecked = snap.doubleTapPlayPause
-            binding.switchVolumeSwipeGesture.isChecked = snap.volumeSwipeGesture
-
-            binding.sliderExpandedArtworkSize.value = snap.expandedArtworkSizeDp.toFloat()
-            binding.valueExpandedArtworkSize.text = "${snap.expandedArtworkSizeDp} dp"
-
+            activities.switchHwFlashlight.isChecked = snap.hwFlashlightEnabled
+            activities.switchHwBluetooth.isChecked = snap.hwBluetoothEnabled
             ignoredBluetoothDevices = snap.ignoredBluetoothDevices.toMutableSet()
             updateIgnoredBluetoothSummary()
-
-            binding.sliderBtTimeout.value = snap.btActivityTimeoutSec.toFloat()
-            binding.valueBtTimeout.text = formatBtTimeout(snap.btActivityTimeoutSec)
-
-            binding.switchAutoExpandEnabled.isChecked = snap.autoExpandEnabled
-            val autoExpandChipId = when (snap.autoExpandStyle) {
-                PillPreferences.AUTO_EXPAND_NONE -> R.id.chip_auto_expand_none
-                PillPreferences.AUTO_EXPAND_FULL -> R.id.chip_auto_expand_full
-                else -> R.id.chip_auto_expand_inline
-            }
-            binding.chipsAutoExpandStyle.check(autoExpandChipId)
-
-            val steppedDuration = ((snap.autoExpandDurationSec * 2f).roundToInt() / 2f)
-                .coerceIn(PillPreferences.MIN_AUTO_EXPAND_DURATION_SEC, PillPreferences.MAX_AUTO_EXPAND_DURATION_SEC)
-            binding.sliderAutoExpandDuration.value = steppedDuration
-            binding.valueAutoExpandDuration.text = String.format(Locale.US, "%.1fs", steppedDuration)
-
-            binding.switchAutoExpandTrack.isChecked = snap.autoExpandTrackChange
-            binding.switchAutoExpandBluetooth.isChecked = snap.autoExpandBluetooth
-            binding.switchAutoExpandCharging.isChecked = snap.autoExpandCharging
-            binding.switchAutoExpandTimerNav.isChecked = snap.autoExpandTimerNav
-
-            val modeChipId = if (snap.statusBarMode == PillPreferences.STATUS_BAR_MODE_FULL_BAR) {
-                R.id.chip_mode_full_bar
-            } else {
-                R.id.chip_mode_compact_pill
-            }
-            binding.chipsStatusBarMode.check(modeChipId)
-            binding.switchFullBarRestoreIdle.isChecked = snap.fullBarRestoreWhenIdle
-            binding.switchFullBarLyrics.isChecked = snap.fullBarShowLyrics
-            binding.switchFullBarProgress.isChecked = snap.fullBarShowProgress
-            binding.switchFullBarSystemInfo.isChecked = snap.fullBarShowSystemInfo
-            binding.switchFullBarStackDots.isChecked = snap.fullBarShowStackDots
-            updateFullBarOptionsVisualState(
-                fullBarSelected = snap.statusBarMode == PillPreferences.STATUS_BAR_MODE_FULL_BAR,
-                controlsEnabled = mService != null
-            )
+            activities.sliderBtTimeout.value = snap.btActivityTimeoutSec.toFloat()
+            activities.valueBtTimeout.text = formatBtTimeout(snap.btActivityTimeoutSec)
+            activities.switchHwCharging.isChecked = snap.hwChargingEnabled
+            activities.switchHwHotspot.isChecked = snap.hwHotspotEnabled
         } finally {
             isBindingUi = false
         }
+
+        updateDependentStates(animateModeSwap = false)
     }
 
     private fun setupUiListeners() {
-        binding.btnRequestScope.setOnClickListener {
-            HapticHelper.contextClick(binding.btnRequestScope)
+        val general = binding.pageGeneral
+        val appearance = binding.pageAppearance
+        val behavior = binding.pageBehavior
+        val activities = binding.pageActivities
+
+        // General — Status actions
+        general.btnRequestScope.setOnClickListener {
+            HapticHelper.contextClick(general.btnRequestScope)
             mService?.requestScope(listOf(ModuleMain.SYSTEM_UI_PACKAGE), scopeCallback)
         }
-
-        binding.btnRestartSystemui.setOnClickListener {
-            HapticHelper.contextClick(binding.btnRestartSystemui)
+        general.btnRestartSystemui.setOnClickListener {
+            HapticHelper.contextClick(general.btnRestartSystemui)
             restartSystemUi()
         }
 
-        binding.switchEnablePill.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_ENABLED, isChecked) }
+        // General — Master toggle & mode
+        bindSwitch(general.switchEnablePill, PillPreferences.KEY_ENABLED) {
+            updateStatusCard(mService)
+        }
+        bindChipGroup(general.chipsStatusBarMode) { id ->
+            val mode = if (id == R.id.chip_mode_full_bar) {
+                PillPreferences.STATUS_BAR_MODE_FULL_BAR
+            } else {
+                PillPreferences.STATUS_BAR_MODE_COMPACT_PILL
             }
+            updateDependentStates(animateModeSwap = true)
+            editPrefs { putString(PillPreferences.KEY_STATUS_BAR_MODE, mode) }
         }
 
-        binding.switchShowArt.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_SHOW_ALBUM_ART, isChecked) }
-            }
+        // General — Compact pill options
+        bindSwitch(general.switchAbsorbSystemChips, PillPreferences.KEY_ABSORB_SYSTEM_CHIPS)
+        bindIntSlider(
+            general.sliderMaxWidth,
+            general.valueMaxWidth,
+            PillPreferences.KEY_MAX_WIDTH_DP,
+            PillPreferences.MIN_WIDTH_DP,
+            PillPreferences.MAX_WIDTH_DP
+        ) { "$it dp" }
+        bindIntSlider(
+            general.sliderCornerRadius,
+            general.valueCornerRadius,
+            PillPreferences.KEY_CORNER_RADIUS_DP,
+            PillPreferences.MIN_CORNER_RADIUS_DP,
+            PillPreferences.MAX_CORNER_RADIUS_DP
+        ) { "$it dp" }
+        bindIntSlider(
+            general.sliderStatusBarHeight,
+            general.valueStatusBarHeight,
+            PillPreferences.KEY_STATUS_BAR_PILL_HEIGHT_DP,
+            PillPreferences.MIN_STATUS_BAR_PILL_HEIGHT_DP,
+            PillPreferences.MAX_STATUS_BAR_PILL_HEIGHT_DP
+        ) { "$it dp" }
+        bindIntSlider(
+            general.sliderStatusBarScale,
+            general.valueStatusBarScale,
+            PillPreferences.KEY_STATUS_BAR_PILL_SCALE_PCT,
+            PillPreferences.MIN_STATUS_BAR_PILL_SCALE_PCT,
+            PillPreferences.MAX_STATUS_BAR_PILL_SCALE_PCT
+        ) { "$it%" }
+
+        // General — Full top-bar options
+        bindSwitch(general.switchFullBarRestoreIdle, PillPreferences.KEY_FULL_BAR_RESTORE_WHEN_IDLE)
+        bindSwitch(general.switchFullBarLyrics, PillPreferences.KEY_FULL_BAR_SHOW_LYRICS)
+        bindSwitch(general.switchFullBarProgress, PillPreferences.KEY_FULL_BAR_SHOW_PROGRESS)
+        bindSwitch(general.switchFullBarSystemInfo, PillPreferences.KEY_FULL_BAR_SHOW_SYSTEM_INFO)
+        bindSwitch(general.switchFullBarStackDots, PillPreferences.KEY_FULL_BAR_SHOW_STACK_DOTS)
+
+        // General — Shared content
+        bindSwitch(general.switchShowArt, PillPreferences.KEY_SHOW_ALBUM_ART)
+        bindSwitch(general.switchShowMarquee, PillPreferences.KEY_SHOW_MARQUEE)
+        bindSwitch(general.switchShowSyncedLyrics, PillPreferences.KEY_SHOW_SYNCED_LYRICS) {
+            updateDependentStates(animateModeSwap = false)
         }
 
-        binding.switchShowMarquee.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_SHOW_MARQUEE, isChecked) }
-            }
+        // General — Lockscreen
+        bindSwitch(general.switchLockscreenPill, PillPreferences.KEY_LOCKSCREEN_PILL_ENABLED) {
+            updateDependentStates(animateModeSwap = false)
         }
+        bindIntSlider(
+            general.sliderLockscreenOffset,
+            general.valueLockscreenOffset,
+            PillPreferences.KEY_LOCKSCREEN_BOTTOM_OFFSET_DP,
+            PillPreferences.MIN_LOCKSCREEN_OFFSET_DP,
+            PillPreferences.MAX_LOCKSCREEN_OFFSET_DP
+        ) { "$it dp" }
+        bindIntSlider(
+            general.sliderLockscreenMaxWidth,
+            general.valueLockscreenMaxWidth,
+            PillPreferences.KEY_LOCKSCREEN_PILL_MAX_WIDTH_DP,
+            PillPreferences.MIN_LOCKSCREEN_WIDTH_DP,
+            PillPreferences.MAX_LOCKSCREEN_WIDTH_DP
+        ) { "$it dp" }
+        bindIntSlider(
+            general.sliderLockscreenHeight,
+            general.valueLockscreenHeight,
+            PillPreferences.KEY_LOCKSCREEN_PILL_HEIGHT_DP,
+            PillPreferences.MIN_LOCKSCREEN_PILL_HEIGHT_DP,
+            PillPreferences.MAX_LOCKSCREEN_PILL_HEIGHT_DP
+        ) { "$it dp" }
 
-        binding.switchShowSyncedLyrics.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_SHOW_SYNCED_LYRICS, isChecked) }
-            }
-        }
-
-        binding.switchAbsorbSystemChips.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_ABSORB_SYSTEM_CHIPS, isChecked) }
-            }
-        }
-
-        binding.sliderMaxWidth.addOnChangeListener { _, value, fromUser ->
-            val dpVal = value.toInt()
-            binding.valueMaxWidth.text = "$dpVal dp"
-            if (fromUser && !isBindingUi) {
-                editPrefs { putInt(PillPreferences.KEY_MAX_WIDTH_DP, dpVal) }
-            }
-        }
-
-        binding.sliderCornerRadius.addOnChangeListener { _, value, fromUser ->
-            val dpVal = value.toInt()
-            binding.valueCornerRadius.text = "$dpVal dp"
-            if (fromUser && !isBindingUi) {
-                editPrefs { putInt(PillPreferences.KEY_CORNER_RADIUS_DP, dpVal) }
-            }
-        }
-
-        binding.sliderStatusBarHeight.addOnChangeListener { _, value, fromUser ->
-            val dpVal = value.roundToInt()
-                .coerceIn(PillPreferences.MIN_STATUS_BAR_PILL_HEIGHT_DP, PillPreferences.MAX_STATUS_BAR_PILL_HEIGHT_DP)
-            binding.valueStatusBarHeight.text = "$dpVal dp"
-            if (fromUser && !isBindingUi) {
-                editPrefs { putInt(PillPreferences.KEY_STATUS_BAR_PILL_HEIGHT_DP, dpVal) }
-            }
-        }
-
-        binding.sliderStatusBarScale.addOnChangeListener { _, value, fromUser ->
-            val pctVal = value.roundToInt()
-                .coerceIn(PillPreferences.MIN_STATUS_BAR_PILL_SCALE_PCT, PillPreferences.MAX_STATUS_BAR_PILL_SCALE_PCT)
-            binding.valueStatusBarScale.text = "$pctVal%"
-            if (fromUser && !isBindingUi) {
-                editPrefs { putInt(PillPreferences.KEY_STATUS_BAR_PILL_SCALE_PCT, pctVal) }
-            }
-        }
-
-        binding.toggleSwipeAction.addOnButtonCheckedListener { _, checkedId, isChecked ->
-            if (!isChecked || isBindingUi) return@addOnButtonCheckedListener
-            HapticHelper.toggle(binding.toggleSwipeAction, isChecked)
-            val action = when (checkedId) {
-                R.id.btn_swipe_play_pause -> PillPreferences.SWIPE_PLAY_PAUSE
-                R.id.btn_swipe_disabled -> PillPreferences.SWIPE_DISABLED
-                else -> PillPreferences.SWIPE_SKIP_TRACK
-            }
-            editPrefs { putString(PillPreferences.KEY_SWIPE_ACTION, action) }
-        }
-
-        binding.switchDynamicColors.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_DYNAMIC_COLORS, isChecked) }
-            }
-        }
-
-        binding.chipsBackdropStyle.setOnCheckedStateChangeListener { _, checkedIds ->
-            if (isBindingUi || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
-            HapticHelper.contextClick(binding.chipsBackdropStyle)
-            val style = when (checkedIds.first()) {
+        // Appearance
+        bindSwitch(appearance.switchDynamicColors, PillPreferences.KEY_DYNAMIC_COLORS)
+        bindChipGroup(appearance.chipsBackdropStyle) { id ->
+            val style = when (id) {
                 R.id.chip_backdrop_ambient_pulse -> PillPreferences.BACKDROP_AMBIENT_PULSE
                 R.id.chip_backdrop_vinyl_art -> PillPreferences.BACKDROP_VINYL_ART
                 R.id.chip_backdrop_solid_dark -> PillPreferences.BACKDROP_SOLID_DARK
@@ -442,11 +587,15 @@ class MainActivity : AppCompatActivity(), App.ServiceStateListener {
             }
             editPrefs { putString(PillPreferences.KEY_CARD_BACKDROP_STYLE, style) }
         }
-
-        binding.chipsProgressStyle.setOnCheckedStateChangeListener { _, checkedIds ->
-            if (isBindingUi || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
-            HapticHelper.contextClick(binding.chipsProgressStyle)
-            val style = when (checkedIds.first()) {
+        bindIntSlider(
+            appearance.sliderExpandedArtworkSize,
+            appearance.valueExpandedArtworkSize,
+            PillPreferences.KEY_EXPANDED_ARTWORK_SIZE,
+            PillPreferences.MIN_EXPANDED_ARTWORK_SIZE_DP,
+            PillPreferences.MAX_EXPANDED_ARTWORK_SIZE_DP
+        ) { "$it dp" }
+        bindChipGroup(appearance.chipsProgressStyle) { id ->
+            val style = when (id) {
                 R.id.chip_progress_double -> PillPreferences.PROGRESS_DOUBLE_WAVE
                 R.id.chip_progress_equalizer -> PillPreferences.PROGRESS_EQUALIZER_BARS
                 R.id.chip_progress_classic -> PillPreferences.PROGRESS_CLASSIC_PILL
@@ -455,283 +604,157 @@ class MainActivity : AppCompatActivity(), App.ServiceStateListener {
             }
             editPrefs { putString(PillPreferences.KEY_PROGRESS_BAR_STYLE, style) }
         }
-
-        binding.sliderWaveSpeed.addOnChangeListener { _, value, fromUser ->
+        appearance.sliderWaveSpeed.addOnChangeListener { _, value, fromUser ->
             val rounded = ((value * 10f).roundToInt() / 10f)
                 .coerceIn(PillPreferences.MIN_WAVE_SPEED, PillPreferences.MAX_WAVE_SPEED)
-            binding.valueWaveSpeed.text = String.format(Locale.US, "%.1fx", rounded)
+            appearance.valueWaveSpeed.text = String.format(Locale.US, "%.1fx", rounded)
             if (fromUser && !isBindingUi) {
                 editPrefs { putFloat(PillPreferences.KEY_WAVE_SPEED, rounded) }
             }
         }
+        bindIntSlider(
+            appearance.sliderGlassBlur,
+            appearance.valueGlassBlur,
+            PillPreferences.KEY_GLASS_BLUR_RADIUS_PX,
+            PillPreferences.MIN_BLUR_RADIUS_PX,
+            PillPreferences.MAX_BLUR_RADIUS_PX
+        ) { "$it px" }
+        bindIntSlider(
+            appearance.sliderM3Tint,
+            appearance.valueM3Tint,
+            PillPreferences.KEY_M3_TINT_STRENGTH,
+            PillPreferences.MIN_M3_TINT_STRENGTH,
+            PillPreferences.MAX_M3_TINT_STRENGTH
+        ) { "$it%" }
+        bindSwitch(appearance.switchGlassMediaCard, PillPreferences.KEY_GLASS_MEDIA_CARD)
 
-        binding.sliderGlassBlur.addOnChangeListener { _, value, fromUser ->
-            val pxVal = value.roundToInt()
-                .coerceIn(PillPreferences.MIN_BLUR_RADIUS_PX, PillPreferences.MAX_BLUR_RADIUS_PX)
-            binding.valueGlassBlur.text = "$pxVal px"
-            if (fromUser && !isBindingUi) {
-                editPrefs { putInt(PillPreferences.KEY_GLASS_BLUR_RADIUS_PX, pxVal) }
+        // Behavior
+        behavior.toggleSwipeAction.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked || isBindingUi) return@addOnButtonCheckedListener
+            HapticHelper.toggle(behavior.toggleSwipeAction, true)
+            val action = when (checkedId) {
+                R.id.btn_swipe_play_pause -> PillPreferences.SWIPE_PLAY_PAUSE
+                R.id.btn_swipe_disabled -> PillPreferences.SWIPE_DISABLED
+                else -> PillPreferences.SWIPE_SKIP_TRACK
             }
+            editPrefs { putString(PillPreferences.KEY_SWIPE_ACTION, action) }
         }
+        bindSwitch(behavior.switchDoubleTapPlayPause, PillPreferences.KEY_DOUBLE_TAP_PLAY_PAUSE)
+        bindSwitch(behavior.switchVolumeSwipeGesture, PillPreferences.KEY_VOLUME_SWIPE_GESTURE)
+        bindSwitch(behavior.switchHapticFeedback, PillPreferences.KEY_HAPTIC_FEEDBACK)
 
-        binding.sliderM3Tint.addOnChangeListener { _, value, fromUser ->
-            val pctVal = value.roundToInt()
-                .coerceIn(PillPreferences.MIN_M3_TINT_STRENGTH, PillPreferences.MAX_M3_TINT_STRENGTH)
-            binding.valueM3Tint.text = "$pctVal%"
-            if (fromUser && !isBindingUi) {
-                editPrefs { putInt(PillPreferences.KEY_M3_TINT_STRENGTH, pctVal) }
-            }
+        bindSwitch(behavior.switchAutoExpandEnabled, PillPreferences.KEY_AUTO_EXPAND_ENABLED) {
+            updateDependentStates(animateModeSwap = false)
         }
-
-        binding.switchGlassMediaCard.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_GLASS_MEDIA_CARD, isChecked) }
-            }
-        }
-
-        binding.switchLockscreenPill.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_LOCKSCREEN_PILL_ENABLED, isChecked) }
-            }
-        }
-
-        binding.sliderLockscreenOffset.addOnChangeListener { _, value, fromUser ->
-            val dpVal = value.roundToInt()
-                .coerceIn(PillPreferences.MIN_LOCKSCREEN_OFFSET_DP, PillPreferences.MAX_LOCKSCREEN_OFFSET_DP)
-            binding.valueLockscreenOffset.text = "$dpVal dp"
-            if (fromUser && !isBindingUi) {
-                editPrefs { putInt(PillPreferences.KEY_LOCKSCREEN_BOTTOM_OFFSET_DP, dpVal) }
-            }
-        }
-
-        binding.sliderLockscreenMaxWidth.addOnChangeListener { _, value, fromUser ->
-            val dpVal = value.roundToInt()
-                .coerceIn(PillPreferences.MIN_LOCKSCREEN_WIDTH_DP, PillPreferences.MAX_LOCKSCREEN_WIDTH_DP)
-            binding.valueLockscreenMaxWidth.text = "$dpVal dp"
-            if (fromUser && !isBindingUi) {
-                editPrefs { putInt(PillPreferences.KEY_LOCKSCREEN_PILL_MAX_WIDTH_DP, dpVal) }
-            }
-        }
-
-        binding.sliderLockscreenHeight.addOnChangeListener { _, value, fromUser ->
-            val dpVal = value.roundToInt()
-                .coerceIn(PillPreferences.MIN_LOCKSCREEN_PILL_HEIGHT_DP, PillPreferences.MAX_LOCKSCREEN_PILL_HEIGHT_DP)
-            binding.valueLockscreenHeight.text = "$dpVal dp"
-            if (fromUser && !isBindingUi) {
-                editPrefs { putInt(PillPreferences.KEY_LOCKSCREEN_PILL_HEIGHT_DP, dpVal) }
-            }
-        }
-
-        binding.switchCatTimers.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_CATEGORY_TIMERS, isChecked) }
-            }
-        }
-
-        binding.switchCatNavigation.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_CATEGORY_NAVIGATION, isChecked) }
-            }
-        }
-
-        binding.switchCatLiveUpdates.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_CATEGORY_LIVE_UPDATES, isChecked) }
-            }
-        }
-
-        binding.switchCatCalls.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_CATEGORY_CALLS, isChecked) }
-            }
-        }
-
-        binding.switchCatDownloadsRecordings.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_CATEGORY_DOWNLOADS_RECORDINGS, isChecked) }
-            }
-        }
-
-        binding.btnIgnoredApps.setOnClickListener {
-            showIgnoredAppsDialog()
-        }
-
-        binding.rowIgnoredApps.setOnClickListener {
-            if (binding.btnIgnoredApps.isEnabled) {
-                showIgnoredAppsDialog()
-            }
-        }
-
-        binding.switchHapticFeedback.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_HAPTIC_FEEDBACK, isChecked) }
-            }
-        }
-
-        binding.switchHwFlashlight.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_HW_FLASHLIGHT, isChecked) }
-            }
-        }
-
-        binding.switchHwBluetooth.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_HW_BLUETOOTH, isChecked) }
-            }
-        }
-
-        binding.switchHwCharging.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_HW_CHARGING, isChecked) }
-            }
-        }
-
-        binding.switchHwHotspot.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_HW_HOTSPOT, isChecked) }
-            }
-        }
-
-        binding.switchDoubleTapPlayPause.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_DOUBLE_TAP_PLAY_PAUSE, isChecked) }
-            }
-        }
-
-        binding.switchVolumeSwipeGesture.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_VOLUME_SWIPE_GESTURE, isChecked) }
-            }
-        }
-
-        binding.sliderExpandedArtworkSize.addOnChangeListener { _, value, fromUser ->
-            val dpVal = value.roundToInt()
-                .coerceIn(PillPreferences.MIN_EXPANDED_ARTWORK_SIZE_DP, PillPreferences.MAX_EXPANDED_ARTWORK_SIZE_DP)
-            binding.valueExpandedArtworkSize.text = "$dpVal dp"
-            if (fromUser && !isBindingUi) {
-                editPrefs { putInt(PillPreferences.KEY_EXPANDED_ARTWORK_SIZE, dpVal) }
-            }
-        }
-
-        binding.btnIgnoredBluetooth.setOnClickListener {
-            openIgnoredBluetoothWithPermission()
-        }
-
-        binding.rowIgnoredBluetooth.setOnClickListener {
-            if (binding.btnIgnoredBluetooth.isEnabled) {
-                openIgnoredBluetoothWithPermission()
-            }
-        }
-
-        binding.sliderBtTimeout.addOnChangeListener { _, value, fromUser ->
-            val rawSec = value.roundToInt()
-            val sec = if (rawSec <= 0) 0 else rawSec.coerceIn(5, PillPreferences.MAX_BT_ACTIVITY_TIMEOUT_SEC)
-            binding.valueBtTimeout.text = formatBtTimeout(sec)
-            if (fromUser && !isBindingUi) {
-                editPrefs { putInt(PillPreferences.KEY_BT_ACTIVITY_TIMEOUT_SEC, sec) }
-            }
-        }
-
-        binding.switchAutoExpandEnabled.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_AUTO_EXPAND_ENABLED, isChecked) }
-            }
-        }
-
-        binding.chipsAutoExpandStyle.setOnCheckedStateChangeListener { _, checkedIds ->
-            if (isBindingUi || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
-            val style = when (checkedIds.first()) {
+        bindChipGroup(behavior.chipsAutoExpandStyle) { id ->
+            val style = when (id) {
                 R.id.chip_auto_expand_none -> PillPreferences.AUTO_EXPAND_NONE
                 R.id.chip_auto_expand_full -> PillPreferences.AUTO_EXPAND_FULL
                 else -> PillPreferences.AUTO_EXPAND_INLINE
             }
+            updateDependentStates(animateModeSwap = false)
             editPrefs { putString(PillPreferences.KEY_AUTO_EXPAND_STYLE, style) }
         }
-
-        binding.sliderAutoExpandDuration.addOnChangeListener { _, value, fromUser ->
+        behavior.sliderAutoExpandDuration.addOnChangeListener { _, value, fromUser ->
             val stepped = ((value * 2f).roundToInt() / 2f)
-                .coerceIn(PillPreferences.MIN_AUTO_EXPAND_DURATION_SEC, PillPreferences.MAX_AUTO_EXPAND_DURATION_SEC)
-            binding.valueAutoExpandDuration.text = String.format(Locale.US, "%.1fs", stepped)
+                .coerceIn(
+                    PillPreferences.MIN_AUTO_EXPAND_DURATION_SEC,
+                    PillPreferences.MAX_AUTO_EXPAND_DURATION_SEC
+                )
+            behavior.valueAutoExpandDuration.text = String.format(Locale.US, "%.1fs", stepped)
             if (fromUser && !isBindingUi) {
                 editPrefs { putFloat(PillPreferences.KEY_AUTO_EXPAND_DURATION_SEC, stepped) }
             }
         }
+        bindSwitch(behavior.switchAutoExpandTrack, PillPreferences.KEY_AUTO_EXPAND_TRACK_CHANGE)
+        bindSwitch(behavior.switchAutoExpandBluetooth, PillPreferences.KEY_AUTO_EXPAND_BLUETOOTH)
+        bindSwitch(behavior.switchAutoExpandCharging, PillPreferences.KEY_AUTO_EXPAND_CHARGING)
+        bindSwitch(behavior.switchAutoExpandTimerNav, PillPreferences.KEY_AUTO_EXPAND_TIMER_NAV)
 
-        binding.switchAutoExpandTrack.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_AUTO_EXPAND_TRACK_CHANGE, isChecked) }
+        // Activities
+        bindSwitch(activities.switchCatTimers, PillPreferences.KEY_CATEGORY_TIMERS)
+        bindSwitch(activities.switchCatNavigation, PillPreferences.KEY_CATEGORY_NAVIGATION)
+        bindSwitch(activities.switchCatLiveUpdates, PillPreferences.KEY_CATEGORY_LIVE_UPDATES)
+        bindSwitch(activities.switchCatCalls, PillPreferences.KEY_CATEGORY_CALLS)
+        bindSwitch(
+            activities.switchCatDownloadsRecordings,
+            PillPreferences.KEY_CATEGORY_DOWNLOADS_RECORDINGS
+        )
+        activities.rowIgnoredApps.setOnClickListener {
+            if (activities.rowIgnoredApps.isEnabled) {
+                HapticHelper.contextClick(activities.rowIgnoredApps)
+                showIgnoredAppsDialog()
             }
         }
 
-        binding.switchAutoExpandBluetooth.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_AUTO_EXPAND_BLUETOOTH, isChecked) }
+        bindSwitch(activities.switchHwFlashlight, PillPreferences.KEY_HW_FLASHLIGHT)
+        bindSwitch(activities.switchHwBluetooth, PillPreferences.KEY_HW_BLUETOOTH) {
+            updateDependentStates(animateModeSwap = false)
+        }
+        activities.rowIgnoredBluetooth.setOnClickListener {
+            if (activities.rowIgnoredBluetooth.isEnabled) {
+                HapticHelper.contextClick(activities.rowIgnoredBluetooth)
+                openIgnoredBluetoothWithPermission()
             }
         }
-
-        binding.switchAutoExpandCharging.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_AUTO_EXPAND_CHARGING, isChecked) }
+        activities.sliderBtTimeout.addOnChangeListener { _, value, fromUser ->
+            val rawSec = value.roundToInt()
+            val sec = if (rawSec <= 0) 0 else rawSec.coerceIn(5, PillPreferences.MAX_BT_ACTIVITY_TIMEOUT_SEC)
+            activities.valueBtTimeout.text = formatBtTimeout(sec)
+            if (fromUser && !isBindingUi) {
+                editPrefs { putInt(PillPreferences.KEY_BT_ACTIVITY_TIMEOUT_SEC, sec) }
             }
         }
+        bindSwitch(activities.switchHwCharging, PillPreferences.KEY_HW_CHARGING)
+        bindSwitch(activities.switchHwHotspot, PillPreferences.KEY_HW_HOTSPOT)
+    }
 
-        binding.switchAutoExpandTimerNav.setOnCheckedChangeListener { _, isChecked ->
+    private fun bindSwitch(
+        switchView: MaterialSwitch,
+        key: String,
+        afterChange: (() -> Unit)? = null
+    ) {
+        switchView.setOnCheckedChangeListener { _, isChecked ->
             if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_AUTO_EXPAND_TIMER_NAV, isChecked) }
-            }
-        }
-
-        binding.chipsStatusBarMode.setOnCheckedStateChangeListener { _, checkedIds ->
-            if (isBindingUi || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
-            val isFullBar = checkedIds.first() == R.id.chip_mode_full_bar
-            val mode = if (isFullBar) {
-                PillPreferences.STATUS_BAR_MODE_FULL_BAR
-            } else {
-                PillPreferences.STATUS_BAR_MODE_COMPACT_PILL
-            }
-            updateFullBarOptionsVisualState(isFullBar, mService != null)
-            editPrefs { putString(PillPreferences.KEY_STATUS_BAR_MODE, mode) }
-        }
-
-        binding.switchFullBarRestoreIdle.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_FULL_BAR_RESTORE_WHEN_IDLE, isChecked) }
-            }
-        }
-
-        binding.switchFullBarLyrics.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_FULL_BAR_SHOW_LYRICS, isChecked) }
-            }
-        }
-
-        binding.switchFullBarProgress.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_FULL_BAR_SHOW_PROGRESS, isChecked) }
-            }
-        }
-
-        binding.switchFullBarSystemInfo.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_FULL_BAR_SHOW_SYSTEM_INFO, isChecked) }
-            }
-        }
-
-        binding.switchFullBarStackDots.setOnCheckedChangeListener { _, isChecked ->
-            if (!isBindingUi) {
-                editPrefs { putBoolean(PillPreferences.KEY_FULL_BAR_SHOW_STACK_DOTS, isChecked) }
+                editPrefs { putBoolean(key, isChecked) }
+                afterChange?.invoke()
             }
         }
     }
 
-    private fun updateFullBarOptionsVisualState(fullBarSelected: Boolean, controlsEnabled: Boolean) {
-        val active = fullBarSelected && controlsEnabled
-        binding.fullBarOptionsContainer.alpha = if (fullBarSelected) 1f else 0.45f
-        binding.switchFullBarRestoreIdle.isEnabled = active
-        binding.switchFullBarLyrics.isEnabled = active
-        binding.switchFullBarProgress.isEnabled = active
-        binding.switchFullBarSystemInfo.isEnabled = active
-        binding.switchFullBarStackDots.isEnabled = active
+    private fun bindIntSlider(
+        slider: Slider,
+        label: TextView,
+        key: String,
+        min: Int,
+        max: Int,
+        format: (Int) -> String
+    ) {
+        slider.addOnChangeListener { _, value, fromUser ->
+            val coerced = value.roundToInt().coerceIn(min, max)
+            label.text = format(coerced)
+            if (fromUser && !isBindingUi) {
+                editPrefs { putInt(key, coerced) }
+            }
+        }
+    }
+
+    private fun bindChipGroup(group: ChipGroup, onSelected: (Int) -> Unit) {
+        group.setOnCheckedStateChangeListener { _, checkedIds ->
+            if (isBindingUi || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
+            HapticHelper.contextClick(group)
+            onSelected(checkedIds.first())
+        }
+    }
+
+    private fun setIntSlider(
+        slider: Slider,
+        label: TextView,
+        value: Int,
+        format: (Int) -> String
+    ) {
+        slider.value = value.toFloat()
+        label.text = format(value)
     }
 
     private fun editPrefs(block: SharedPreferences.Editor.() -> Unit) {
@@ -740,82 +763,144 @@ class MainActivity : AppCompatActivity(), App.ServiceStateListener {
     }
 
     private fun setControlsEnabled(enabled: Boolean) {
-        binding.switchEnablePill.isEnabled = enabled
-        binding.switchShowArt.isEnabled = enabled
-        binding.switchShowMarquee.isEnabled = enabled
-        binding.switchShowSyncedLyrics.isEnabled = enabled
-        binding.switchAbsorbSystemChips.isEnabled = enabled
-        binding.sliderMaxWidth.isEnabled = enabled
-        binding.sliderCornerRadius.isEnabled = enabled
-        binding.sliderStatusBarHeight.isEnabled = enabled
-        binding.sliderStatusBarScale.isEnabled = enabled
-        binding.toggleSwipeAction.isEnabled = enabled
-        binding.btnSwipeSkip.isEnabled = enabled
-        binding.btnSwipePlayPause.isEnabled = enabled
-        binding.btnSwipeDisabled.isEnabled = enabled
-        binding.switchDynamicColors.isEnabled = enabled
-        binding.chipsBackdropStyle.isEnabled = enabled
-        binding.chipBackdropKenBurns.isEnabled = enabled
-        binding.chipBackdropAmbientPulse.isEnabled = enabled
-        binding.chipBackdropVinylArt.isEnabled = enabled
-        binding.chipBackdropSolidDark.isEnabled = enabled
-        binding.chipBackdropAuroraDrift.isEnabled = enabled
-        binding.chipsProgressStyle.isEnabled = enabled
-        binding.chipProgressSquiggly.isEnabled = enabled
-        binding.chipProgressDouble.isEnabled = enabled
-        binding.chipProgressEqualizer.isEnabled = enabled
-        binding.chipProgressClassic.isEnabled = enabled
-        binding.chipProgressComet.isEnabled = enabled
-        binding.sliderWaveSpeed.isEnabled = enabled
-        binding.sliderGlassBlur.isEnabled = enabled
-        binding.sliderM3Tint.isEnabled = enabled
-        binding.switchGlassMediaCard.isEnabled = enabled
-        binding.switchLockscreenPill.isEnabled = enabled
-        binding.sliderLockscreenOffset.isEnabled = enabled
-        binding.sliderLockscreenMaxWidth.isEnabled = enabled
-        binding.sliderLockscreenHeight.isEnabled = enabled
-        binding.switchCatTimers.isEnabled = enabled
-        binding.switchCatNavigation.isEnabled = enabled
-        binding.switchCatLiveUpdates.isEnabled = enabled
-        binding.switchCatCalls.isEnabled = enabled
-        binding.switchCatDownloadsRecordings.isEnabled = enabled
-        binding.btnIgnoredApps.isEnabled = enabled
-        binding.rowIgnoredApps.isEnabled = enabled
-        binding.switchHapticFeedback.isEnabled = enabled
-        binding.switchHwFlashlight.isEnabled = enabled
-        binding.switchHwBluetooth.isEnabled = enabled
-        binding.switchHwCharging.isEnabled = enabled
-        binding.switchHwHotspot.isEnabled = enabled
-        binding.switchDoubleTapPlayPause.isEnabled = enabled
-        binding.switchVolumeSwipeGesture.isEnabled = enabled
-        binding.sliderExpandedArtworkSize.isEnabled = enabled
-        binding.btnIgnoredBluetooth.isEnabled = enabled
-        binding.rowIgnoredBluetooth.isEnabled = enabled
-        binding.sliderBtTimeout.isEnabled = enabled
-        binding.switchAutoExpandEnabled.isEnabled = enabled
-        binding.chipsAutoExpandStyle.isEnabled = enabled
-        binding.chipAutoExpandNone.isEnabled = enabled
-        binding.chipAutoExpandInline.isEnabled = enabled
-        binding.chipAutoExpandFull.isEnabled = enabled
-        binding.sliderAutoExpandDuration.isEnabled = enabled
-        binding.switchAutoExpandTrack.isEnabled = enabled
-        binding.switchAutoExpandBluetooth.isEnabled = enabled
-        binding.switchAutoExpandCharging.isEnabled = enabled
-        binding.switchAutoExpandTimerNav.isEnabled = enabled
-        binding.chipsStatusBarMode.isEnabled = enabled
-        binding.chipModeCompactPill.isEnabled = enabled
-        binding.chipModeFullBar.isEnabled = enabled
-        val isFullBar = binding.chipsStatusBarMode.checkedChipId == R.id.chip_mode_full_bar
-        updateFullBarOptionsVisualState(isFullBar, enabled)
+        isServiceReady = enabled
+        val general = binding.pageGeneral
+        val appearance = binding.pageAppearance
+        val behavior = binding.pageBehavior
+        val activities = binding.pageActivities
+
+        val controls: List<View> = listOf(
+            // General
+            general.switchEnablePill,
+            general.chipsStatusBarMode,
+            general.chipModeCompactPill,
+            general.chipModeFullBar,
+            general.switchShowArt,
+            general.switchShowMarquee,
+            general.switchShowSyncedLyrics,
+            general.switchLockscreenPill,
+            // Appearance
+            appearance.switchDynamicColors,
+            appearance.chipsBackdropStyle,
+            appearance.chipBackdropKenBurns,
+            appearance.chipBackdropAmbientPulse,
+            appearance.chipBackdropVinylArt,
+            appearance.chipBackdropSolidDark,
+            appearance.chipBackdropAuroraDrift,
+            appearance.sliderExpandedArtworkSize,
+            appearance.chipsProgressStyle,
+            appearance.chipProgressSquiggly,
+            appearance.chipProgressDouble,
+            appearance.chipProgressEqualizer,
+            appearance.chipProgressClassic,
+            appearance.chipProgressComet,
+            appearance.sliderWaveSpeed,
+            appearance.sliderGlassBlur,
+            appearance.sliderM3Tint,
+            appearance.switchGlassMediaCard,
+            // Behavior
+            behavior.toggleSwipeAction,
+            behavior.btnSwipeSkip,
+            behavior.btnSwipePlayPause,
+            behavior.btnSwipeDisabled,
+            behavior.switchDoubleTapPlayPause,
+            behavior.switchVolumeSwipeGesture,
+            behavior.switchHapticFeedback,
+            behavior.switchAutoExpandEnabled,
+            // Activities
+            activities.switchCatTimers,
+            activities.switchCatNavigation,
+            activities.switchCatLiveUpdates,
+            activities.switchCatCalls,
+            activities.switchCatDownloadsRecordings,
+            activities.rowIgnoredApps,
+            activities.switchHwFlashlight,
+            activities.switchHwBluetooth,
+            activities.switchHwCharging,
+            activities.switchHwHotspot
+        )
+        controls.forEach { it.isEnabled = enabled }
+        updateDependentStates(animateModeSwap = false)
     }
 
-    private fun formatBtTimeout(sec: Int): String {
-        return if (sec <= 0) "Never" else "${sec}s"
+    private fun updateDependentStates(animateModeSwap: Boolean) {
+        val general = binding.pageGeneral
+        val behavior = binding.pageBehavior
+        val activities = binding.pageActivities
+
+        val isFullBar = general.chipsStatusBarMode.checkedChipId == R.id.chip_mode_full_bar
+        val targetCompactVis = if (isFullBar) View.GONE else View.VISIBLE
+        val targetFullVis = if (isFullBar) View.VISIBLE else View.GONE
+        if (animateModeSwap &&
+            (general.compactPillOptionsContainer.visibility != targetCompactVis ||
+                general.fullBarOptionsContainer.visibility != targetFullVis)
+        ) {
+            TransitionManager.beginDelayedTransition(
+                general.containerGeneral,
+                AutoTransition().apply { duration = 180L }
+            )
+        }
+        general.compactPillOptionsContainer.visibility = targetCompactVis
+        general.fullBarOptionsContainer.visibility = targetFullVis
+
+        val compactActive = isServiceReady && !isFullBar
+        general.switchAbsorbSystemChips.isEnabled = compactActive
+        general.sliderMaxWidth.isEnabled = compactActive
+        general.sliderCornerRadius.isEnabled = compactActive
+        general.sliderStatusBarHeight.isEnabled = compactActive
+        general.sliderStatusBarScale.isEnabled = compactActive
+
+        val fullActive = isServiceReady && isFullBar
+        val syncedLyricsOn = general.switchShowSyncedLyrics.isChecked
+        general.switchFullBarRestoreIdle.isEnabled = fullActive
+        general.switchFullBarLyrics.isEnabled = fullActive && syncedLyricsOn
+        general.rowFullBarLyrics.alpha = if (syncedLyricsOn) 1f else 0.45f
+        general.subtitleFullBarLyrics.text = if (syncedLyricsOn) {
+            "Keep track title on the left and stream lyrics on the right"
+        } else {
+            "Turn on Show Synced Lyrics below to use opposite-wing lyrics"
+        }
+        general.switchFullBarProgress.isEnabled = fullActive
+        general.switchFullBarSystemInfo.isEnabled = fullActive
+        general.switchFullBarStackDots.isEnabled = fullActive
+
+        val lockscreenOn = general.switchLockscreenPill.isChecked
+        general.lockscreenOptionsContainer.alpha = if (lockscreenOn) 1f else 0.42f
+        val lockscreenActive = isServiceReady && lockscreenOn
+        general.sliderLockscreenOffset.isEnabled = lockscreenActive
+        general.sliderLockscreenMaxWidth.isEnabled = lockscreenActive
+        general.sliderLockscreenHeight.isEnabled = lockscreenActive
+
+        val autoExpandOn = behavior.switchAutoExpandEnabled.isChecked
+        val autoExpandStyleQuiet = behavior.chipsAutoExpandStyle.checkedChipId == R.id.chip_auto_expand_none
+        behavior.autoExpandOptionsContainer.alpha = if (autoExpandOn) 1f else 0.42f
+        val styleActive = isServiceReady && autoExpandOn
+        behavior.chipsAutoExpandStyle.isEnabled = styleActive
+        behavior.chipAutoExpandNone.isEnabled = styleActive
+        behavior.chipAutoExpandInline.isEnabled = styleActive
+        behavior.chipAutoExpandFull.isEnabled = styleActive
+
+        val autoDetailOn = autoExpandOn && !autoExpandStyleQuiet
+        behavior.autoExpandDetailContainer.alpha = if (!autoExpandOn || autoDetailOn) 1f else 0.42f
+        val detailActive = isServiceReady && autoDetailOn
+        behavior.sliderAutoExpandDuration.isEnabled = detailActive
+        behavior.switchAutoExpandTrack.isEnabled = detailActive
+        behavior.switchAutoExpandBluetooth.isEnabled = detailActive
+        behavior.switchAutoExpandCharging.isEnabled = detailActive
+        behavior.switchAutoExpandTimerNav.isEnabled = detailActive
+
+        val btOn = activities.switchHwBluetooth.isChecked
+        activities.bluetoothOptionsContainer.alpha = if (btOn) 1f else 0.42f
+        val btActive = isServiceReady && btOn
+        activities.rowIgnoredBluetooth.isEnabled = btActive
+        activities.sliderBtTimeout.isEnabled = btActive
     }
+
+    private fun formatBtTimeout(sec: Int): String = if (sec <= 0) "Never" else "${sec}s"
 
     private fun updateIgnoredBluetoothSummary() {
         val count = ignoredBluetoothDevices.size
-        binding.valueIgnoredBluetooth.text = when (count) {
+        binding.pageActivities.valueIgnoredBluetooth.text = when (count) {
             0 -> "No devices ignored"
             1 -> "1 device ignored"
             else -> "$count devices ignored"
@@ -857,7 +942,7 @@ class MainActivity : AppCompatActivity(), App.ServiceStateListener {
 
     private fun updateIgnoredAppsSummary() {
         val count = ignoredPackages.size
-        binding.valueIgnoredApps.text = when (count) {
+        binding.pageActivities.valueIgnoredApps.text = when (count) {
             0 -> "No apps ignored"
             1 -> "1 app ignored"
             else -> "$count apps ignored"
@@ -883,7 +968,8 @@ class MainActivity : AppCompatActivity(), App.ServiceStateListener {
     }
 
     private fun restartSystemUi() {
-        binding.btnRestartSystemui.isEnabled = false
+        val btn = binding.pageGeneral.btnRestartSystemui
+        btn.isEnabled = false
         ioExecutor.execute {
             val exitCode = try {
                 val proc = ProcessBuilder("su", "-c", "killall com.android.systemui")
@@ -894,7 +980,7 @@ class MainActivity : AppCompatActivity(), App.ServiceStateListener {
                 -1
             }
             runOnUiThread {
-                binding.btnRestartSystemui.isEnabled = true
+                btn.isEnabled = true
                 val msg = if (exitCode == 0) {
                     "SystemUI restarted"
                 } else {
@@ -904,5 +990,16 @@ class MainActivity : AppCompatActivity(), App.ServiceStateListener {
                 binding.root.postDelayed({ updateStatusCard(mService) }, 1200L)
             }
         }
+    }
+
+    private fun dp(value: Int): Int =
+        TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value.toFloat(),
+            resources.displayMetrics
+        ).roundToInt()
+
+    private companion object {
+        const val KEY_ACTIVE_TAB = "active_tab_id"
     }
 }

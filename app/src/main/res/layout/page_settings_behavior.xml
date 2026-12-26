@@ -1,0 +1,304 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/scroll_behavior"
+    style="@style/SmpPageScroll">
+
+    <LinearLayout
+        android:id="@+id/container_behavior"
+        style="@style/SmpPageContainer">
+
+        <!-- Gestures & Haptics Card -->
+        <com.google.android.material.card.MaterialCardView style="@style/SmpCard">
+
+            <LinearLayout style="@style/SmpCardBody">
+
+                <TextView
+                    style="@style/SmpSectionHeader"
+                    android:text="Gestures &amp; Haptics" />
+
+                <TextView
+                    style="@style/SmpRowTitle"
+                    android:layout_marginTop="2dp"
+                    android:text="Horizontal Swipe Action" />
+
+                <TextView
+                    style="@style/SmpRowSubtitle"
+                    android:layout_marginBottom="10dp"
+                    android:text="Swipe left or right on the pill, top bar, or lockscreen bar" />
+
+                <com.google.android.material.button.MaterialButtonToggleGroup
+                    android:id="@+id/toggle_swipe_action"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    app:selectionRequired="true"
+                    app:singleSelection="true">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_swipe_skip"
+                        style="@style/SmpToggleButton"
+                        android:text="Skip Track" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_swipe_play_pause"
+                        style="@style/SmpToggleButton"
+                        android:text="Play / Pause" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btn_swipe_disabled"
+                        style="@style/SmpToggleButton"
+                        android:text="Off" />
+                </com.google.android.material.button.MaterialButtonToggleGroup>
+
+                <View
+                    style="@style/SmpDivider"
+                    android:layout_marginTop="12dp" />
+
+                <LinearLayout style="@style/SmpRow">
+
+                    <LinearLayout style="@style/SmpRowText">
+
+                        <TextView
+                            style="@style/SmpRowTitle"
+                            android:text="Double-Tap to Play / Pause" />
+
+                        <TextView
+                            style="@style/SmpRowSubtitle"
+                            android:text="Toggle playback by double-tapping the pill or top bar" />
+                    </LinearLayout>
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/switch_double_tap_play_pause"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:checked="true" />
+                </LinearLayout>
+
+                <View style="@style/SmpDivider" />
+
+                <LinearLayout style="@style/SmpRow">
+
+                    <LinearLayout style="@style/SmpRowText">
+
+                        <TextView
+                            style="@style/SmpRowTitle"
+                            android:text="Vertical Volume Swipe" />
+
+                        <TextView
+                            style="@style/SmpRowSubtitle"
+                            android:text="Drag up or down on the right half of the expanded card" />
+                    </LinearLayout>
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/switch_volume_swipe_gesture"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:checked="true" />
+                </LinearLayout>
+
+                <View style="@style/SmpDivider" />
+
+                <LinearLayout style="@style/SmpRow">
+
+                    <LinearLayout style="@style/SmpRowText">
+
+                        <TextView
+                            style="@style/SmpRowTitle"
+                            android:text="Tactile Haptics" />
+
+                        <TextView
+                            style="@style/SmpRowSubtitle"
+                            android:text="Crisp feedback on swipes, scrubbing, toggles, and snaps" />
+                    </LinearLayout>
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/switch_haptic_feedback"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:checked="true" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Auto-Expand Card -->
+        <com.google.android.material.card.MaterialCardView
+            style="@style/SmpCard"
+            android:layout_marginBottom="0dp">
+
+            <LinearLayout style="@style/SmpCardBody">
+
+                <TextView
+                    style="@style/SmpSectionHeader"
+                    android:text="Auto-Expand Previews" />
+
+                <LinearLayout style="@style/SmpRow">
+
+                    <LinearLayout style="@style/SmpRowText">
+
+                        <TextView
+                            style="@style/SmpRowTitle"
+                            android:text="Auto-Expand on Events" />
+
+                        <TextView
+                            style="@style/SmpRowSubtitle"
+                            android:text="Briefly preview track changes, Bluetooth, charging, and timers" />
+                    </LinearLayout>
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/switch_auto_expand_enabled"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:checked="true" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/auto_expand_options_container"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <View style="@style/SmpDivider" />
+
+                    <TextView
+                        style="@style/SmpRowTitle"
+                        android:layout_marginTop="4dp"
+                        android:text="Expansion Style" />
+
+                    <TextView
+                        style="@style/SmpRowSubtitle"
+                        android:layout_marginBottom="10dp"
+                        android:text="Choose quiet update, inline pill widening, or full card pop-down" />
+
+                    <com.google.android.material.chip.ChipGroup
+                        android:id="@+id/chips_auto_expand_style"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        app:chipSpacingHorizontal="8dp"
+                        app:chipSpacingVertical="6dp"
+                        app:selectionRequired="true"
+                        app:singleSelection="true">
+
+                        <com.google.android.material.chip.Chip
+                            android:id="@+id/chip_auto_expand_none"
+                            style="@style/SmpChip"
+                            android:text="Quiet" />
+
+                        <com.google.android.material.chip.Chip
+                            android:id="@+id/chip_auto_expand_inline"
+                            style="@style/SmpChip"
+                            android:text="Inline Pill" />
+
+                        <com.google.android.material.chip.Chip
+                            android:id="@+id/chip_auto_expand_full"
+                            style="@style/SmpChip"
+                            android:text="Full Card" />
+                    </com.google.android.material.chip.ChipGroup>
+
+                    <LinearLayout
+                        android:id="@+id/auto_expand_detail_container"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:orientation="vertical">
+
+                        <LinearLayout style="@style/SmpSliderHeader">
+
+                            <TextView
+                                style="@style/SmpSliderTitle"
+                                android:text="Preview Duration" />
+
+                            <TextView
+                                android:id="@+id/value_auto_expand_duration"
+                                style="@style/SmpSliderValue"
+                                android:text="3.5s" />
+                        </LinearLayout>
+
+                        <com.google.android.material.slider.Slider
+                            android:id="@+id/slider_auto_expand_duration"
+                            style="@style/SmpSlider"
+                            android:stepSize="0.5"
+                            android:value="3.5"
+                            android:valueFrom="2.0"
+                            android:valueTo="8.0" />
+
+                        <View style="@style/SmpDivider" />
+
+                        <TextView
+                            style="@style/SmpSectionSubheader"
+                            android:text="Event Triggers" />
+
+                        <LinearLayout style="@style/SmpRow">
+
+                            <TextView
+                                style="@style/SmpRowTitle"
+                                android:layout_width="0dp"
+                                android:layout_marginEnd="14dp"
+                                android:layout_weight="1"
+                                android:text="Track Change" />
+
+                            <com.google.android.material.materialswitch.MaterialSwitch
+                                android:id="@+id/switch_auto_expand_track"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:checked="true" />
+                        </LinearLayout>
+
+                        <View style="@style/SmpDivider" />
+
+                        <LinearLayout style="@style/SmpRow">
+
+                            <TextView
+                                style="@style/SmpRowTitle"
+                                android:layout_width="0dp"
+                                android:layout_marginEnd="14dp"
+                                android:layout_weight="1"
+                                android:text="Bluetooth Device Connect" />
+
+                            <com.google.android.material.materialswitch.MaterialSwitch
+                                android:id="@+id/switch_auto_expand_bluetooth"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:checked="true" />
+                        </LinearLayout>
+
+                        <View style="@style/SmpDivider" />
+
+                        <LinearLayout style="@style/SmpRow">
+
+                            <TextView
+                                style="@style/SmpRowTitle"
+                                android:layout_width="0dp"
+                                android:layout_marginEnd="14dp"
+                                android:layout_weight="1"
+                                android:text="Charger Plug-In" />
+
+                            <com.google.android.material.materialswitch.MaterialSwitch
+                                android:id="@+id/switch_auto_expand_charging"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:checked="true" />
+                        </LinearLayout>
+
+                        <View style="@style/SmpDivider" />
+
+                        <LinearLayout style="@style/SmpRow">
+
+                            <TextView
+                                style="@style/SmpRowTitle"
+                                android:layout_width="0dp"
+                                android:layout_marginEnd="14dp"
+                                android:layout_weight="1"
+                                android:text="Timer / Navigation Start" />
+
+                            <com.google.android.material.materialswitch.MaterialSwitch
+                                android:id="@+id/switch_auto_expand_timer_nav"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:checked="true" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+    </LinearLayout>
+</ScrollView>

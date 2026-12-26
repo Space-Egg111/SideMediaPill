@@ -15,7 +15,7 @@
         android:name=".App"
         android:description="@string/module_description"
         android:label="SideMediaPill"
-        android:theme="@style/Theme.Material3.Dark.NoActionBar"
+        android:theme="@style/Theme.SideMediaPill"
         tools:ignore="MissingApplicationIcon">
         <activity
             android:name=".MainActivity"

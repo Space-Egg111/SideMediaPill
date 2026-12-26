@@ -20,6 +20,8 @@ import android.os.Parcelable
 import android.os.SystemClock
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import java.time.Duration
+import java.time.Instant
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
@@ -196,6 +198,7 @@ object LiveActivityManager : MediaSessionStateHolder.Listener, PillPreferences.L
     var isExpandedCardOpen: Boolean = false
 
     private var spotlightExpiryRunnable: Runnable? = null
+    private val hardwareRemovalRunnables = ConcurrentHashMap<String, Runnable>()
 
     @Volatile
     var activities: List<LiveActivity> = emptyList()
@@ -237,11 +240,22 @@ object LiveActivityManager : MediaSessionStateHolder.Listener, PillPreferences.L
         return list.firstOrNull { it.id == selectedId } ?: list.first()
     }
 
-    fun setSelectedActivityId(id: String) {
-        if (selectedActivityId == id) return
+    fun setSelectedActivityId(id: String, clearSpotlight: Boolean = true) {
         val list = activities
         if (list.none { it.id == id }) return
+        val hadSpotlight = clearSpotlight && (transientSpotlightId != null || spotlightExpiryRunnable != null)
+        if (hadSpotlight) {
+            spotlightExpiryRunnable?.let { mainHandler.removeCallbacks(it) }
+            spotlightExpiryRunnable = null
+            transientSpotlightId = null
+            previousSelectedBeforeSpotlight = null
+        }
+        if (selectedActivityId == id && !hadSpotlight) return
         selectedActivityId = id
+        if (hadSpotlight) {
+            rebuildAndNotify()
+            return
+        }
         val selected = list.firstOrNull { it.id == id }
         mainHandler.post {
             for (listener in listeners) {
@@ -314,9 +328,6 @@ object LiveActivityManager : MediaSessionStateHolder.Listener, PillPreferences.L
                     if (transientSpotlightId == activity.id) {
                         transientSpotlightId = null
                     }
-                    if (removeOnPopInExpire) {
-                        hardwareActivities.remove(activity.id)
-                    }
                     val shouldRestoreSelection = removeOnPopInExpire ||
                         !(isExpandedCardOpen && selectedActivityId == activity.id)
                     if (shouldRestoreSelection) {
@@ -328,6 +339,20 @@ object LiveActivityManager : MediaSessionStateHolder.Listener, PillPreferences.L
                 }
                 spotlightExpiryRunnable = expiry
                 mainHandler.postDelayed(expiry, popInDurationMs)
+
+                hardwareRemovalRunnables.remove(activity.id)?.let { mainHandler.removeCallbacks(it) }
+                if (removeOnPopInExpire) {
+                    val removal = Runnable {
+                        hardwareRemovalRunnables.remove(activity.id)
+                        hardwareActivities.remove(activity.id)
+                        if (selectedActivityId == activity.id) {
+                            selectedActivityId = null
+                        }
+                        rebuildAndNotify()
+                    }
+                    hardwareRemovalRunnables[activity.id] = removal
+                    mainHandler.postDelayed(removal, popInDurationMs)
+                }
             } else if (isNew && selectOnNewAdd && transientSpotlightId == null) {
                 val currentlyCall = getSelectedActivity()?.type == ActivityType.CALL
                 if (!currentlyCall) {
@@ -346,6 +371,7 @@ object LiveActivityManager : MediaSessionStateHolder.Listener, PillPreferences.L
 
     fun removeHardwareActivity(id: String) {
         val applyRemoval = {
+            hardwareRemovalRunnables.remove(id)?.let { mainHandler.removeCallbacks(it) }
             val removed = hardwareActivities.remove(id)
             if (transientSpotlightId == id) {
                 spotlightExpiryRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -548,11 +574,28 @@ object LiveActivityManager : MediaSessionStateHolder.Listener, PillPreferences.L
             (notif.flags and FLAG_PROMOTED_ONGOING) != 0
         val template = extras.getString(Notification.EXTRA_TEMPLATE)
         val category = notif.category
+        val showChronometer = extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false)
+        val isMetricStyle = template?.contains("MetricStyle", ignoreCase = true) == true ||
+            extras.containsKey("android.metrics")
+        val isClock = isClockPackage(pkg)
 
-        // Allow upcoming alarms even if not marked FLAG_ONGOING_EVENT on some DeskClock versions
+        // Allow upcoming alarms and paused timers/stopwatches even if FLAG_ONGOING_EVENT is cleared
         val isUpcomingAlarm = category == Notification.CATEGORY_ALARM ||
-            (isClockPackage(pkg) && hasClockAlarmCue(notif, extras))
-        if (!isOngoing && !isUpcomingAlarm) return null
+            (isClock && hasClockAlarmCue(notif, extras))
+        val isPausedClockTimer = isClock && (
+            isMetricStyle ||
+                showChronometer ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && category == Notification.CATEGORY_STOPWATCH) ||
+                hasResumeAction(parseActions(notif)) ||
+                containsAnyKeyword(
+                    listOf(
+                        extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
+                        extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+                    ),
+                    "paused"
+                )
+            )
+        if (!isOngoing && !isUpcomingAlarm && !isPausedClockTimer) return null
 
         // 1. Active Calls (CallStyle / CATEGORY_CALL)
         val isCall = template?.contains("CallStyle", ignoreCase = true) == true ||
@@ -585,14 +628,11 @@ object LiveActivityManager : MediaSessionStateHolder.Listener, PillPreferences.L
         }
 
         // 5. Timers, Stopwatches & Upcoming Alarms
-        val showChronometer = extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false)
-        val isMetricStyle = template?.contains("MetricStyle", ignoreCase = true) == true ||
-            extras.containsKey("android.metrics")
         val isClockOrTimer = showChronometer ||
             isMetricStyle ||
             (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && category == Notification.CATEGORY_STOPWATCH) ||
             isUpcomingAlarm ||
-            isClockPackage(pkg)
+            isClock
 
         if (isClockOrTimer) {
             return if (prefs.categoryTimers) {
@@ -959,33 +999,116 @@ object LiveActivityManager : MediaSessionStateHolder.Listener, PillPreferences.L
         isUpcomingAlarm: Boolean
     ): LiveActivity? {
         val actions = parseActions(notif)
+        val hasResume = hasResumeAction(actions)
+        val ctx = appContext
+        val pkgCtx = createPackageContextSafe(ctx, sbn.packageName)
         var baseElapsed = 0L
         var isCountdown = extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN, false)
         var isRunning = false
         var metricLabel: String? = null
         var frozenText: String? = null
+        var parsedFromMetricApi = false
         val progressMax = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
         val progressVal = extras.getInt(Notification.EXTRA_PROGRESS, 0)
 
-        // 1. Android 17 Notification.MetricStyle (used by Google Clock Stopwatch/Timer)
-        if (isMetricStyle) {
-            val rawMetrics = extras.get("android.metrics") as? List<*>
-            val firstMetric = rawMetrics?.firstOrNull() as? Bundle
+        // 1a. Android 17+ Notification.MetricStyle API (handles TimeDifference.pausedDuration cleanly)
+        if (isMetricStyle && Build.VERSION.SDK_INT >= 37) {
+            try {
+                val recovered = Notification.Builder.recoverBuilder(pkgCtx ?: ctx, notif)
+                val style = recovered.style
+                if (style is Notification.MetricStyle) {
+                    val metric = style.criticalMetric ?: style.metrics.firstOrNull()
+                    if (metric != null) {
+                        metricLabel = metric.label?.toString()?.takeIf { it.isNotBlank() }
+                        when (val metricValue = metric.value) {
+                            is Notification.Metric.TimeDifference -> {
+                                isCountdown = metricValue.isTimer
+                                val pausedDur = metricValue.pausedDuration
+                                val zeroElapsed = metricValue.zeroElapsedRealtime
+                                val zeroInstant = metricValue.zeroTime
+                                when {
+                                    pausedDur != null -> {
+                                        frozenText = formatDuration(pausedDur.toMillis().coerceAtLeast(0L))
+                                        isRunning = false
+                                        parsedFromMetricApi = true
+                                    }
+                                    zeroElapsed != null && zeroElapsed > 0L -> {
+                                        baseElapsed = zeroElapsed
+                                        isRunning = !hasResume
+                                        parsedFromMetricApi = true
+                                    }
+                                    zeroInstant != null -> {
+                                        baseElapsed = SystemClock.elapsedRealtime() +
+                                            (zeroInstant.toEpochMilli() - System.currentTimeMillis())
+                                        isRunning = !hasResume
+                                        parsedFromMetricApi = true
+                                    }
+                                }
+                            }
+                            is Notification.Metric.FixedText -> {
+                                val txt = metricValue.value?.toString()?.trim()
+                                val unit = metricValue.unit?.toString()?.trim()
+                                if (!txt.isNullOrBlank()) {
+                                    frozenText = if (!unit.isNullOrBlank()) "$txt $unit" else txt
+                                    isRunning = false
+                                    parsedFromMetricApi = true
+                                }
+                            }
+                            is Notification.Metric.FixedTime -> {
+                                frozenText = metricValue.value?.toString()
+                                isRunning = false
+                                parsedFromMetricApi = true
+                            }
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+                Log.d(ModuleMain.TAG, "MetricStyle recoverBuilder failed for ${sbn.packageName}: ${t.message}")
+            }
+        }
+
+        // 1b. Bundle fallback for Android 17 Notification.MetricStyle
+        if (isMetricStyle && !parsedFromMetricApi) {
+            val rawAny = extras.get("android.metrics")
+            val firstMetric = when (rawAny) {
+                is List<*> -> rawAny.firstOrNull() as? Bundle
+                is Array<*> -> rawAny.firstOrNull() as? Bundle
+                else -> null
+            }
             if (firstMetric != null) {
                 metricLabel = firstMetric.getCharSequence("label")?.toString()
                 val valueBundle = firstMetric.getBundle("value")
                 if (valueBundle != null) {
-                    val zeroNum = valueBundle.get("zeroElapsedRealtime") as? Number
-                    if (zeroNum != null) {
-                        baseElapsed = zeroNum.toLong()
+                    if (valueBundle.containsKey("countDown")) {
                         isCountdown = valueBundle.getBoolean("countDown", isCountdown)
-                        isRunning = baseElapsed > 0L && !hasResumeAction(actions)
-                    } else {
-                        val diffNum = valueBundle.get("timeDifference") as? Number
-                        if (diffNum != null) {
-                            frozenText = formatDuration(diffNum.toLong())
+                    } else if (valueBundle.containsKey("isTimer")) {
+                        isCountdown = valueBundle.getBoolean("isTimer", isCountdown)
+                    }
+                    val pausedMs = extractDurationMillis(valueBundle.get("pausedDuration"))
+                    val zeroNum = valueBundle.get("zeroElapsedRealtime") as? Number
+                    val zeroInstantMs = extractInstantEpochMillis(valueBundle.get("zeroTime"))
+                    val diffMs = extractDurationMillis(valueBundle.get("timeDifference"))
+                        ?: extractDurationMillis(valueBundle.get("duration"))
+                        ?: extractDurationMillis(valueBundle.get("remainingTime"))
+                    when {
+                        pausedMs != null -> {
+                            frozenText = formatDuration(pausedMs.coerceAtLeast(0L))
                             isRunning = false
-                        } else {
+                        }
+                        zeroNum != null && zeroNum.toLong() > 0L -> {
+                            baseElapsed = zeroNum.toLong()
+                            isRunning = !hasResume
+                        }
+                        zeroInstantMs != null -> {
+                            baseElapsed = SystemClock.elapsedRealtime() +
+                                (zeroInstantMs - System.currentTimeMillis())
+                            isRunning = !hasResume
+                        }
+                        diffMs != null -> {
+                            frozenText = formatDuration(diffMs.coerceAtLeast(0L))
+                            isRunning = false
+                        }
+                        else -> {
                             val textVal = valueBundle.getCharSequence("text")?.toString()
                                 ?: valueBundle.getString("value")
                             if (!textVal.isNullOrBlank()) {
@@ -998,27 +1121,47 @@ object LiveActivityManager : MediaSessionStateHolder.Listener, PillPreferences.L
         }
 
         // 2. Classic chronometer notifications
-        if (baseElapsed == 0L && frozenText == null && showChronometer) {
+        if (!parsedFromMetricApi && baseElapsed == 0L && frozenText == null && showChronometer) {
             val whenMs = notif.`when`
             if (whenMs > 0L) {
                 baseElapsed = SystemClock.elapsedRealtime() + (whenMs - System.currentTimeMillis())
-                isRunning = !hasResumeAction(actions)
+                isRunning = !hasResume
             }
+        }
+
+        // Freeze readout immediately if a paused notification still supplied a chronometer anchor
+        if (baseElapsed > 0L && !isRunning && frozenText == null) {
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val diffMs = if (isCountdown) (baseElapsed - nowElapsed) else (nowElapsed - baseElapsed)
+            frozenText = formatDuration(diffMs.coerceAtLeast(0L))
+            baseElapsed = 0L
         }
 
         // 3. Fallback frozen text for paused timers or upcoming alarms
         val extraTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
         val extraText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()
-        if (baseElapsed == 0L && frozenText == null && (isClockPackage(sbn.packageName) || isUpcomingAlarm)) {
-            frozenText = extractClockFallbackText(extraText) ?: extractClockFallbackText(extraTitle)
+        val looksPaused = hasResume || containsAnyKeyword(listOf(extraText, extraTitle), "paused")
+        if (baseElapsed == 0L && frozenText == null && (isClockPackage(sbn.packageName) || isUpcomingAlarm || looksPaused)) {
+            frozenText = extractClockFallbackText(extraText)
+                ?: extractClockFallbackText(extraTitle)
+                ?: if (looksPaused) {
+                    val existing = ongoingActivities[sbn.key]
+                    if (existing != null && existing.hasLiveTimer()) {
+                        existing.formatTimerReadout()
+                    } else {
+                        existing?.frozenDisplayText
+                            ?: extraText?.takeIf { it.isNotBlank() }
+                            ?: "Paused"
+                    }
+                } else {
+                    null
+                }
         }
 
         if (baseElapsed == 0L && frozenText == null && progressMax <= 0) {
             return null
         }
 
-        val ctx = appContext
-        val pkgCtx = createPackageContextSafe(ctx, sbn.packageName)
         val appLabel = resolveAppLabel(ctx, sbn.packageName)
         val title = metricLabel?.takeIf { it.isNotBlank() }
             ?: extraTitle?.takeIf { it.isNotBlank() }
@@ -1027,7 +1170,7 @@ object LiveActivityManager : MediaSessionStateHolder.Listener, PillPreferences.L
             !extraText.isNullOrBlank() && extraText != title -> extraText
             isRunning -> if (isCountdown) "Timer running" else "$appLabel · Running"
             isUpcomingAlarm -> "$appLabel · Upcoming alarm"
-            frozenText != null -> "$appLabel · Paused"
+            frozenText != null -> if (isCountdown) "$appLabel · Timer paused" else "$appLabel · Paused"
             else -> appLabel
         }
 
@@ -1253,6 +1396,27 @@ object LiveActivityManager : MediaSessionStateHolder.Listener, PillPreferences.L
         return actions.any {
             it.label.equals("Resume", ignoreCase = true) ||
                 it.label.equals("Start", ignoreCase = true)
+        }
+    }
+
+    private fun extractDurationMillis(raw: Any?): Long? {
+        return when (raw) {
+            is Duration -> raw.toMillis()
+            is Number -> raw.toLong()
+            is String -> try {
+                Duration.parse(raw).toMillis()
+            } catch (_: Throwable) {
+                raw.toLongOrNull()
+            }
+            else -> null
+        }
+    }
+
+    private fun extractInstantEpochMillis(raw: Any?): Long? {
+        return when (raw) {
+            is Instant -> raw.toEpochMilli()
+            is Number -> raw.toLong()
+            else -> null
         }
     }
 
